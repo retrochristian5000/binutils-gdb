@@ -3944,6 +3944,14 @@ case " $build_configdirs " in
   *" bison "*) BISON='$$r/$(BUILD_SUBDIR)/bison/tests/bison' ;;
 esac
 
+# Keep the traditional y.tab.c/y.tab.h output contract for a bare Bison
+# executable explicitly supplied as both parser generators.
+if test "$YACC" = "$BISON"; then
+  case "$BISON" in
+    bison | */bison) YACC="$BISON -y" ;;
+  esac
+fi
+
 AC_CHECK_PROGS([M4], [gm4 gnum4 m4], [$MISSING m4])
 case " $build_configdirs " in
   *" m4 "*) M4='$$r/$(BUILD_SUBDIR)/m4/m4' ;;
