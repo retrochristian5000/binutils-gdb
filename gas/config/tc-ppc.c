@@ -2061,11 +2061,23 @@ ppc_insert_operand (uint64_t insn,
   return insn;
 }
 
+/* Convert an absolute expression to the 64-bit instruction value.  */
+static uint64_t
+ppc_constant_value (const expressionS *exp)
+{
+  uint64_t val = exp->X_add_number;
+  if (sizeof (exp->X_add_number) < sizeof (val)
+      && (exp->X_add_number < 0) != exp->X_extrabit)
+    val ^= (addressT) -1 ^ (uint64_t) -1;
+  return val;
+}
+
 
 #ifdef OBJ_ELF
-/* Parse @got, etc. and return the desired relocation.  */
+/* Parse @got, etc. and return the desired relocation.  If VAL is nonnull,
+   accumulate a trailing absolute addend in the instruction value.  */
 static bfd_reloc_code_real_type
-ppc_elf_suffix (char **str_p, expressionS *exp_p)
+ppc_elf_suffix (char **str_p, expressionS *exp_p, uint64_t *val)
 {
   struct map_bfd {
     const char *string;
@@ -2265,7 +2277,11 @@ ppc_elf_suffix (char **str_p, expressionS *exp_p)
 	    expression (&new_exp);
 	    if (new_exp.X_op == O_constant && exp_p->X_op != O_big)
 	      {
-		exp_p->X_add_number += new_exp.X_add_number;
+		if (val != NULL)
+		  *val += ppc_constant_value (&new_exp);
+		else
+		  exp_p->X_add_number = (offsetT) ((valueT) exp_p->X_add_number
+						  + (valueT) new_exp.X_add_number);
 		str = input_line_pointer;
 	      }
 	    input_line_pointer = orig_line;
@@ -2298,7 +2314,7 @@ ppc_elf_parse_cons (expressionS *exp, unsigned int nbytes)
 {
   expression (exp);
   if (nbytes >= 2 && *input_line_pointer == '@')
-    return ppc_elf_suffix (&input_line_pointer, exp);
+    return ppc_elf_suffix (&input_line_pointer, exp, NULL);
   return BFD_RELOC_NONE;
 }
 
@@ -3484,18 +3500,13 @@ md_assemble (char *str)
 	{
 	  uint64_t val;
 	  if (ex.X_op == O_constant)
-	    {
-	      val = ex.X_add_number;
-	      if (sizeof (ex.X_add_number) < sizeof (val)
-		  && (ex.X_add_number < 0) != ex.X_extrabit)
-		val = val ^ ((addressT) -1 ^ (uint64_t) -1);
-	    }
+	    val = ppc_constant_value (&ex);
 	  else
 	    val = generic_bignum_to_int64 ();
 #ifdef OBJ_ELF
 	  /* Allow @HA, @L, @H on constants.  */
 	  char *orig_str = str;
-	  bfd_reloc_code_real_type reloc = ppc_elf_suffix (&str, &ex);
+	  bfd_reloc_code_real_type reloc = ppc_elf_suffix (&str, &ex, &val);
 
 	  if (reloc != BFD_RELOC_NONE)
 	    switch (reloc)
@@ -3589,7 +3600,7 @@ md_assemble (char *str)
 	      ++fc;
 	    }
 
-	  if ((reloc = ppc_elf_suffix (&str, &ex)) != BFD_RELOC_NONE)
+	  if ((reloc = ppc_elf_suffix (&str, &ex, NULL)) != BFD_RELOC_NONE)
 	    {
 	      /* If VLE-mode convert LO/HI/HA relocations.  */
       	      if (opcode->flags & PPC_OPCODE_VLE)

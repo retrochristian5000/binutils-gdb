@@ -73,6 +73,7 @@ if { [istarget powerpc64*-*-*] || [istarget *-*-elf64*]} then {
 }
 
 run_dump_test "openbios-bridge"
+run_dump_test "openbios-reloc"
 run_dump_test "common"
 run_dump_test "476"
 run_dump_test "a2"
