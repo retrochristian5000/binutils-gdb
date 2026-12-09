@@ -2266,25 +2266,25 @@ elf_i386_relocate_section (struct bfd_link_info *info,
 		    }
 		}
 	      else
-		      switch (bfd_get_reloc_size (howto))
-			{
-			case 1:
-			  /* FIXME: overflow checks.  */
-			  if (howto->pc_relative)
-			    addend -= 1;
-			  bfd_put_8 (input_bfd, addend, where);
-			  break;
-			case 2:
-			  if (howto->pc_relative)
-			    addend -= 2;
-			  bfd_put_16 (input_bfd, addend, where);
-			  break;
-			case 4:
-			  if (howto->pc_relative)
-			    addend -= 4;
-			  bfd_put_32 (input_bfd, addend, where);
-			  break;
-			}
+		switch (bfd_get_reloc_size (howto))
+		  {
+		  case 1:
+		    /* FIXME: overflow checks.  */
+		    if (howto->pc_relative)
+		      addend -= 1;
+		    bfd_put_8 (input_bfd, addend, where);
+		    break;
+		  case 2:
+		    if (howto->pc_relative)
+		      addend -= 2;
+		    bfd_put_16 (input_bfd, addend, where);
+		    break;
+		  case 4:
+		    if (howto->pc_relative)
+		      addend -= 4;
+		    bfd_put_32 (input_bfd, addend, where);
+		    break;
+		  }
 	    }
 	  else if (!bfd_link_relocatable (info)
 		   && ELF32_ST_TYPE (sym->st_info) == STT_GNU_IFUNC)
