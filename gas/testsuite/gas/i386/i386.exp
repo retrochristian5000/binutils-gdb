@@ -729,6 +729,11 @@ if [gas_32_check] then {
 	}
     }
 
+    # Firmware uses ELF32 relocations across 16- and 32-bit code modes.
+    if {[is_elf_format] && ![istarget "i*86-*-elfiamcu"]} then {
+	run_dump_test "seabios-mixed-mode"
+    }
+
     # ELF specific tests
     if {[is_elf_format] || [istarget "*-*-vxworks*"]} then {
 	# PIC is only supported on ELF targets.
