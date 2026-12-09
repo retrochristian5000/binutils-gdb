@@ -2247,25 +2247,44 @@ elf_i386_relocate_section (struct bfd_link_info *info,
 		  addend += msec->output_section->vma + msec->output_offset;
 		}
 
-	      switch (bfd_get_reloc_size (howto))
+	      /* A partial link stores the adjusted REL addend in place.
+		 Do not silently lose absolute narrow relocation bits.  Keep
+		 the existing PC-relative adjustment and wrap semantics.  */
+	      if (bfd_link_relocatable (info)
+		  && !discarded_section (sec)
+		  && (r_type == R_386_8 || r_type == R_386_16))
 		{
-		case 1:
-		  /* FIXME: overflow checks.  */
-		  if (howto->pc_relative)
-		    addend -= 1;
-		  bfd_put_8 (input_bfd, addend, where);
-		  break;
-		case 2:
-		  if (howto->pc_relative)
-		    addend -= 2;
-		  bfd_put_16 (input_bfd, addend, where);
-		  break;
-		case 4:
-		  if (howto->pc_relative)
-		    addend -= 4;
-		  bfd_put_32 (input_bfd, addend, where);
-		  break;
+		  r = _bfd_relocate_contents (howto, input_bfd,
+					      sec->output_offset, where);
+		  if (r != bfd_reloc_ok)
+		    {
+		      (*info->callbacks->reloc_overflow)
+			(info, NULL, bfd_section_name (sec), howto->name,
+			 0, input_bfd, input_section, rel->r_offset);
+		      bfd_set_error (bfd_error_bad_value);
+		      return false;
+		    }
 		}
+	      else
+		      switch (bfd_get_reloc_size (howto))
+			{
+			case 1:
+			  /* FIXME: overflow checks.  */
+			  if (howto->pc_relative)
+			    addend -= 1;
+			  bfd_put_8 (input_bfd, addend, where);
+			  break;
+			case 2:
+			  if (howto->pc_relative)
+			    addend -= 2;
+			  bfd_put_16 (input_bfd, addend, where);
+			  break;
+			case 4:
+			  if (howto->pc_relative)
+			    addend -= 4;
+			  bfd_put_32 (input_bfd, addend, where);
+			  break;
+			}
 	    }
 	  else if (!bfd_link_relocatable (info)
 		   && ELF32_ST_TYPE (sym->st_info) == STT_GNU_IFUNC)

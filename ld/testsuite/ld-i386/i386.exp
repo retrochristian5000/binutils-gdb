@@ -517,6 +517,9 @@ run_dump_test "pr26869"
 run_dump_test "code16"
 if {[is_elf_format]} {
     run_dump_test "seabios-rom-relocs"
+    run_dump_test "seabios-partial-abs16"
+    run_dump_test "seabios-partial-abs8"
+    run_dump_test "seabios-partial-abs-ok"
 }
 run_dump_test "pr27491-1a"
 run_dump_test "pr27491-1b"
