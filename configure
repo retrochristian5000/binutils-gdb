@@ -9252,7 +9252,7 @@ main ()
 
     mpfr_t n;
     mpfr_t x;
-    int t;
+    int t = 0;
     mpfr_init (n);
     mpfr_init (x);
     mpfr_atan2 (n, n, x, MPFR_RNDN);
