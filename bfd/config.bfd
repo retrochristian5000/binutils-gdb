@@ -80,6 +80,9 @@ case $targ in
  *-*-solaris2.1[01]*)
     # Solaris 10+ is not obsolete.
     ;;
+ i[3-7]86-none-elf | i[3-7]86-none-elfiamcu)
+    # Bare-metal ELF has supported vectors below; none is a valid vendor.
+    ;;
  *-*-solaris* | \
  *-*-beos* | \
  *-*-cloudabi* | \
