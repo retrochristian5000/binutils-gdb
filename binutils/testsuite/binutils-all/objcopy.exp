@@ -1400,6 +1400,8 @@ if [is_elf_format] {
 				  [list source strip-15${reloc_format}.s] \
 				  [list as "${elf64} --defsym RELOC=${reloc}"]]
     run_dump_test "strip-16"
+    run_dump_test "strip-build-metadata"
+    run_dump_test "strip-build-metadata-keep"
 
     if { [istarget "i*86-*"] || [istarget "x86_64-*-*"] } {
 	# Check to make sure we don't strip a symbol named in relocations.

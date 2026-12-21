@@ -98,6 +98,7 @@ static int deterministic = -1;		/* Enable deterministic archives.  */
 static int status = 0;			/* Exit status.  */
 
 static bool    merge_notes = false;	/* Merge note sections.  */
+static bool strip_build_metadata;	/* Strip optional ELF metadata.  */
 static bool strip_section_headers = false;/* Strip section headers.  */
 
 typedef struct merged_note_section
@@ -368,6 +369,7 @@ enum command_line_switch
   OPTION_SREC_FORCES3,
   OPTION_SREC_LEN,
   OPTION_STACK,
+  OPTION_STRIP_BUILD_METADATA,
   OPTION_STRIP_DWO,
   OPTION_STRIP_SECTION_HEADERS,
   OPTION_STRIP_SYMBOLS,
@@ -409,6 +411,7 @@ static struct option strip_options[] =
   {"preserve-dates", no_argument, 0, 'p'},
   {"remove-section", required_argument, 0, 'R'},
   {"remove-relocations", required_argument, 0, OPTION_REMOVE_RELOCS},
+  {"strip-build-metadata", no_argument, 0, OPTION_STRIP_BUILD_METADATA},
   {"strip-section-headers", no_argument, 0, OPTION_STRIP_SECTION_HEADERS},
   {"strip-all", no_argument, 0, 's'},
   {"strip-debug", no_argument, 0, 'S'},
@@ -500,6 +503,7 @@ static struct option copy_options[] =
   {"remove-leading-char", no_argument, 0, OPTION_REMOVE_LEADING_CHAR},
   {"remove-section", required_argument, 0, 'R'},
   {"remove-relocations", required_argument, 0, OPTION_REMOVE_RELOCS},
+  {"strip-build-metadata", no_argument, 0, OPTION_STRIP_BUILD_METADATA},
   {"strip-section-headers", no_argument, 0, OPTION_STRIP_SECTION_HEADERS},
   {"rename-section", required_argument, 0, OPTION_RENAME_SECTION},
   {"reverse-bytes", required_argument, 0, OPTION_REVERSE_BYTES},
@@ -613,6 +617,7 @@ copy_usage (FILE *stream, int exit_status)
      --add-gnu-debuglink=<file>    Add section .gnu_debuglink linking to <file>\n\
   -R --remove-section <name>       Remove section <name> from the output\n\
      --remove-relocations <name>   Remove relocations from section <name>\n\
+     --strip-build-metadata         Remove optional build metadata from linked ELF\n\
      --strip-section-headers              Strip section header from the output\n\
   -S --strip-all                   Remove all symbol and relocation information\n\
   -g --strip-debug                 Remove all debugging symbols & sections\n\
@@ -755,6 +760,7 @@ strip_usage (FILE *stream, int exit_status)
   fprintf (stream, _("\
   -R --remove-section=<name>       Also remove section <name> from the output\n\
      --remove-relocations <name>   Remove relocations from section <name>\n\
+     --strip-build-metadata         Remove optional build metadata from linked ELF\n\
      --strip-section-headers       Strip section headers from the output\n\
   -s --strip-all                   Remove all symbol and relocation information\n\
   -g -S -d --strip-debug           Remove all debugging symbols & sections\n\
@@ -1343,6 +1349,45 @@ is_mergeable_note_section (bfd * abfd, asection * sec)
   return false;
 }
 
+/* Only remove known metadata outside every file-backed ELF segment.
+   A linker script can give these names to sections other than metadata.  */
+
+static bool
+is_removable_build_metadata (bfd *abfd, asection *sec)
+{
+  if (bfd_get_flavour (abfd) != bfd_target_elf_flavour)
+    return false;
+
+  const Elf_Internal_Ehdr *ehdr = elf_elfheader (abfd);
+  if (ehdr->e_type != ET_EXEC && ehdr->e_type != ET_DYN)
+    return false;
+
+  const char *name = bfd_section_name (sec);
+  if (strcmp (name, ".comment") != 0
+      && strcmp (name, ".GCC.command.line") != 0)
+    return false;
+
+  const Elf_Internal_Shdr *shdr = &elf_section_data (sec)->this_hdr;
+  if (shdr->sh_type != SHT_PROGBITS
+      || (shdr->sh_flags & ~(bfd_vma) (SHF_MERGE | SHF_STRINGS)) != 0
+      || shdr->sh_link != 0 || shdr->sh_info != 0 || shdr->sh_offset < 0)
+    return false;
+
+  const Elf_Internal_Phdr *phdr = elf_tdata (abfd)->phdr;
+  if (phdr == NULL)
+    return false;
+
+  bfd_vma offset = shdr->sh_offset;
+  for (unsigned int i = 0; i < ehdr->e_phnum; i++, phdr++)
+    if (shdr->sh_size != 0 && phdr->p_filesz != 0
+	&& (offset >= phdr->p_offset
+	    ? offset - phdr->p_offset < phdr->p_filesz
+	    : phdr->p_offset - offset < shdr->sh_size))
+      return false;
+
+  return !is_update_section (abfd, sec);
+}
+
 /* See if a non-group section is being removed.  */
 
 static bool
@@ -1405,6 +1450,9 @@ is_strip_section_1 (bfd *abfd, asection *sec)
       if (sections_copied && q == NULL)
 	return true;
     }
+
+  if (strip_build_metadata && is_removable_build_metadata (abfd, sec))
+    return true;
 
   /* Remove non-alloc sections for --strip-section-headers.  */
   if (strip_section_headers
@@ -3402,6 +3450,7 @@ copy_object (bfd *ibfd, bfd *obfd, const bfd_arch_info_type *input_arch)
       || htab_elements (redefine_specific_htab) != 0
       || prefix_symbols_string
       || sections_removed
+      || strip_build_metadata
       || sections_copied
       || convert_debugging
       || change_leading_char
@@ -4980,6 +5029,9 @@ strip_main (int argc, char *argv[])
 	case OPTION_REMOVE_RELOCS:
 	  handle_remove_relocations_option (optarg);
 	  break;
+	case OPTION_STRIP_BUILD_METADATA:
+	  strip_build_metadata = true;
+	  break;
 	case OPTION_STRIP_SECTION_HEADERS:
 	  strip_section_headers = true;
 	  break;
@@ -5065,6 +5117,10 @@ strip_main (int argc, char *argv[])
 	  strip_usage (stderr, 1);
 	}
     }
+
+  /* A metadata-only request does not implicitly strip symbols or notes.  */
+  if (strip_build_metadata && strip_symbols == STRIP_UNDEF)
+    strip_symbols = STRIP_NONE;
 
   /* If the user has not expressly chosen to merge/not-merge ELF notes
      then enable the merging unless we are stripping debug or dwo info.  */
@@ -5477,6 +5533,9 @@ copy_main (int argc, char *argv[])
 	  handle_remove_relocations_option (optarg);
 	  break;
 
+	case OPTION_STRIP_BUILD_METADATA:
+	  strip_build_metadata = true;
+	  break;
 	case OPTION_STRIP_SECTION_HEADERS:
 	  strip_section_headers = true;
 	  break;

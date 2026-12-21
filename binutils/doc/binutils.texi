@@ -1284,6 +1284,7 @@ objcopy [@option{-F} @var{bfdname}|@option{--target=}@var{bfdname}]
         [@option{--keep-section=}@var{sectionpattern}]
         [@option{--remove-relocations=}@var{sectionpattern}]
         [@option{--strip-section-headers}]
+        [@option{--strip-build-metadata}]
         [@option{-p}|@option{--preserve-dates}]
         [@option{-D}|@option{--enable-deterministic-archives}]
         [@option{-U}|@option{--disable-deterministic-archives}]
@@ -1500,6 +1501,14 @@ For example:
 will remove all relocations for sections matching the pattern
 '.text.*', but will not remove relocations for the section
 '.text.foo'.
+
+@item --strip-build-metadata
+Remove the optional @code{.comment} and @code{.GCC.command.line}
+sections from linked ELF executables and shared objects, when the
+sections are non-allocated plain data and lie outside all file-backed
+segments.  Build IDs, debug information, and symbol tables are not
+removed by this option.  Use @option{--keep-section} to retain either
+section.
 
 @item --strip-section-headers
 Strip section header   This option is specific to ELF files.
@@ -3655,6 +3664,7 @@ strip [@option{-F} @var{bfdname} |@option{--target=}@var{bfdname}]
       [@option{--keep-section=}@var{sectionpattern}]
       [@option{--remove-relocations=}@var{sectionpattern}]
       [@option{--strip-section-headers}]
+        [@option{--strip-build-metadata}]
       [@option{-o} @var{file}] [@option{-p}|@option{--preserve-dates}]
       [@option{-D}|@option{--enable-deterministic-archives}]
       [@option{-U}|@option{--disable-deterministic-archives}]
@@ -3757,6 +3767,12 @@ For example:
 will remove all relocations for sections matching the pattern
 '.text.*', but will not remove relocations for the section
 '.text.foo'.
+
+@item --strip-build-metadata
+Remove optional compiler metadata from linked ELF executables and
+shared objects, as described in the @command{objcopy} section.
+This option does not imply @option{--strip-all}; combine it with an
+explicit stripping option to remove other data.
 
 @item --strip-section-headers
 Strip section headers.  This option is specific to ELF files.  Implies

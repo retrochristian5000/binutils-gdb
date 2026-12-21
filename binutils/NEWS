@@ -1,5 +1,9 @@
 -*- text -*-
 
+* Objcopy and strip accept --strip-build-metadata to remove optional
+  compiler comments and recorded options from linked ELF files, without
+  implicitly removing symbols, debug information, or build ID notes.
+
 * RISC-V disassembly now supports the -M arch=ISA option, which names the ISA
   to disassemble for in place of the one the object records.  It is useful for
   an object that records none, such as a core file or a raw binary.
