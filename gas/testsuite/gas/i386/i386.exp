@@ -667,6 +667,7 @@ if [gas_32_check] then {
     run_dump_test "noopt"
     run_dump_test "lea-optimize"
     if { [is_elf_format] } {
+	run_dump_test "opcode-output"
 	run_dump_test "lea32-size"
 	run_dump_test "mov32-size"
 	run_dump_test "far32-size"

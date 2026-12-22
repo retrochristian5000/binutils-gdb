@@ -13325,7 +13325,8 @@ output_insn (const struct last_insn *last_insn)
 	    abs_section_offset += i.vex.length;
 	}
 
-      /* Now the opcode; be careful about word order here!  */
+      /* Reserve the opcode, ModRM and SIB together.  They have no fixups
+	 between them, and separate one-byte appends repeat fragment checks.  */
       j = i.opcode_length;
       if (!i.vex.length)
 	switch (i.tm.opcode_space)
@@ -13343,22 +13344,25 @@ output_insn (const struct last_insn *last_insn)
 	    abort ();
 	  }
 
+      bool modrm = i.tm.opcode_modifier.modrm;
+      bool sib = (modrm
+		  && i.rm.regmem == ESCAPE_TO_TWO_BYTE_ADDRESSING
+		  && i.rm.mode != 3
+		  && !(i.base_reg && i.base_reg->reg_type.bitfield.word));
+      unsigned int size = j + modrm + sib;
+
       if (now_seg == absolute_section)
-	abs_section_offset += j;
-      else if (j == 1)
-	{
-	  FRAG_APPEND_1_CHAR (i.tm.base_opcode);
-	}
+	abs_section_offset += size;
+      else if (size == 1)
+	FRAG_APPEND_1_CHAR (i.tm.base_opcode);
       else
 	{
-	  p = frag_more (j);
-	  if (!i.vex.length
-	      && i.tm.opcode_space != SPACE_BASE)
+	  p = frag_more (size);
+	  if (!i.vex.length && i.tm.opcode_space != SPACE_BASE)
 	    {
 	      *p++ = 0x0f;
 	      if (i.tm.opcode_space != SPACE_0F)
-		*p++ = i.tm.opcode_space == SPACE_0F38
-		       ? 0x38 : 0x3a;
+		*p++ = i.tm.opcode_space == SPACE_0F38 ? 0x38 : 0x3a;
 	    }
 
 	  switch (i.opcode_length)
@@ -13368,31 +13372,16 @@ output_insn (const struct last_insn *last_insn)
 	      *p++ = (i.tm.base_opcode >> 8) & 0xff;
 	      /* Fall through.  */
 	    case 1:
-	      *p = i.tm.base_opcode & 0xff;
+	      *p++ = i.tm.base_opcode & 0xff;
 	      break;
 	    default:
 	      abort ();
-	      break;
 	    }
 
-	}
-
-      /* Now the modrm byte and sib byte (if present).  */
-      if (i.tm.opcode_modifier.modrm)
-	{
-	  frag_opcode_byte ((i.rm.regmem << 0)
-			     | (i.rm.reg << 3)
-			     | (i.rm.mode << 6));
-	  /* If i.rm.regmem == ESP (4)
-	     && i.rm.mode != (Register mode)
-	     && not 16 bit
-	     ==> need second modrm byte.  */
-	  if (i.rm.regmem == ESCAPE_TO_TWO_BYTE_ADDRESSING
-	      && i.rm.mode != 3
-	      && !(i.base_reg && i.base_reg->reg_type.bitfield.word))
-	    frag_opcode_byte ((i.sib.base << 0)
-			      | (i.sib.index << 3)
-			      | (i.sib.scale << 6));
+	  if (modrm)
+	    *p++ = (i.rm.regmem << 0) | (i.rm.reg << 3) | (i.rm.mode << 6);
+	  if (sib)
+	    *p = (i.sib.base << 0) | (i.sib.index << 3) | (i.sib.scale << 6);
 	}
 
       if (i.disp_operands)
