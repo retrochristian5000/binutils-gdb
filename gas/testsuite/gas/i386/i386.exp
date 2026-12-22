@@ -671,6 +671,7 @@ if [gas_32_check] then {
 	run_dump_test "mov32-size"
 	run_dump_test "far32-size"
 	run_dump_test "or32-size"
+	run_dump_test "logic16-size"
     }
     run_dump_test "lea16-optimize"
     run_dump_test "lea16-optimize2"

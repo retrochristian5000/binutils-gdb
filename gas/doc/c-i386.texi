@@ -664,6 +664,9 @@ jumps.  The same addressing change applies to @code{or}, including
 locked memory operations.  In 32-bit mode, @code{or} with a zero
 immediate and register destination is encoded as a same-register
 @code{test} when shorter, preserving the register and defined flags.
+In 16-bit mode this also applies to byte and word @code{or} or @code{xor}
+with zero, and @code{and} with all bits set.  Memory forms are not
+replaced with @code{test}.
 @samp{-O0} turns off these optimizations.
 
 @end table
