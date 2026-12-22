@@ -8085,14 +8085,31 @@ i386_assemble (char *line)
       optimize_encoding ();
     }
 
-  /* Shrink ordinary MOV loads and stores, including immediate stores.
-     The register/memory forms are not marked Optimize in the table.  */
-  if (optimize_for_space && !pp.no_optimize
-      && i.tm.mnem_off == MN_mov && i.mem_operands == 1
-      && i.tm.opcode_space == SPACE_BASE
-      && ((i.tm.base_opcode & ~3) == 0x88
-	  || (i.tm.base_opcode | 1) == 0xc7))
-    shorten_i386_index ((i.flags[0] & Operand_Mem) ? 0 : 1, false);
+  if (optimize_for_space && !pp.no_optimize && i.mem_operands == 1)
+    {
+      switch (i.tm.mnem_off)
+	{
+	case MN_mov:
+	  /* The register/memory forms are not marked Optimize.  */
+	  if (i.tm.opcode_space == SPACE_BASE
+	      && ((i.tm.base_opcode & ~3) == 0x88
+		  || (i.tm.base_opcode | 1) == 0xc7))
+	    shorten_i386_index ((i.flags[0] & Operand_Mem) ? 0 : 1, false);
+	  break;
+	case MN_lds:
+	case MN_les:
+	case MN_lfs:
+	case MN_lgs:
+	case MN_lss:
+	case MN_lcall:
+	case MN_ljmp:
+	  /* These forms read a far pointer from their memory operand.  */
+	  shorten_i386_index (0, false);
+	  break;
+	default:
+	  break;
+	}
+    }
 
   /* Past optimization there's no need to distinguish encoding_evex,
      encoding_evex512, and encoding_egpr anymore.  */

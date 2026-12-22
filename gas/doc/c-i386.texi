@@ -658,7 +658,9 @@ immediate.  In 32-bit mode, it also shortens base-less @code{lea}
 operands with scale 2 and no displacement or an 8-bit displacement,
 using the same register as both base and index.  It also shortens
 base-less @code{mov} loads and stores with scale 1 or 2 when doing so
-does not change the default segment.
+does not change the default segment.  The same shortening is applied
+to memory operands of far-pointer loads and indirect far calls and
+jumps.
 @samp{-O0} turns off these optimizations.
 
 @end table
