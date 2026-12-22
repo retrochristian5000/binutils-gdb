@@ -656,7 +656,9 @@ same (register) operand specified twice will also be changed to TEST.
 and 64-bit register tests with immediate as 8-bit register test with
 immediate.  In 32-bit mode, it also shortens base-less @code{lea}
 operands with scale 2 and no displacement or an 8-bit displacement,
-using the same register as both base and index.
+using the same register as both base and index.  It also shortens
+base-less @code{mov} loads and stores with scale 1 or 2 when doing so
+does not change the default segment.
 @samp{-O0} turns off these optimizations.
 
 @end table

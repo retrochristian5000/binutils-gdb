@@ -5143,6 +5143,35 @@ encode_with_unaligned_vector_move (void)
     }
 }
 
+/* A base-less 32-bit SIB needs a disp32.  For scale 1 or 2, use
+   the index as a base to omit the displacement or use a disp8.  */
+
+static bool
+shorten_i386_index (unsigned int op, bool lea)
+{
+  if (flag_code != CODE_32BIT || i.prefix[ADDR_PREFIX]
+      || pp.disp_encoding != disp_encoding_default
+      || i.tm.opcode_modifier.sib || i.reloc[op] != NO_RELOC
+      || i.base_reg || !i.index_reg || i.index_reg->reg_num == RegIZ
+      || i.log2_scale_factor > 1
+      || (i.disp_operands
+	  && (i.op[op].disps->X_op != O_constant
+	      || !i.types[op].bitfield.disp8)))
+    return false;
+
+  /* Memory operands must still use DS by default.  LEA does not
+     access memory, so for LEA it is safe to introduce an EBP base.  */
+  if (!lea && (i.index_reg->reg_num == EBP_REG_NUM
+	       || i.index_reg->reg_num == ESP_REG_NUM))
+    return false;
+
+  i.base_reg = i.index_reg;
+  if (!i.log2_scale_factor)
+    i.index_reg = NULL;
+  i.log2_scale_factor = 0;
+  return true;
+}
+
 /* Try the shortest encoding by shortening operand size.  */
 
 static void
@@ -5152,24 +5181,9 @@ optimize_encoding (void)
 
   if (i.tm.mnem_off == MN_lea)
     {
-      /* In 32-bit mode, (,%reg,2) needs a disp32 even when the
-	 displacement is zero.  Use the same register as base and
-	 index, with scale 1, to omit it or use a disp8.  LEA does
-	 not access memory, so the default segment is irrelevant.  */
-      if (optimize_for_space && flag_code == CODE_32BIT
-	  && !i.prefix[ADDR_PREFIX]
-	  && pp.disp_encoding == disp_encoding_default
-	  && i.reloc[0] == NO_RELOC
-	  && !i.base_reg && i.index_reg
-	  && i.index_reg->reg_num != RegIZ && i.log2_scale_factor == 1
-	  && (!i.disp_operands
-	      || (i.op[0].disps->X_op == O_constant
-		  && i.types[0].bitfield.disp8)))
-	{
-	  i.base_reg = i.index_reg;
-	  i.log2_scale_factor = 0;
-	  return;
-	}
+      if (optimize_for_space && i.log2_scale_factor == 1
+	  && shorten_i386_index (0, true))
+	return;
 
       /* Optimize: -O:
 	   lea symbol, %rN    -> mov $symbol, %rN
@@ -8070,6 +8084,15 @@ i386_assemble (char *line)
 	optimize_nf_encoding ();
       optimize_encoding ();
     }
+
+  /* Shrink ordinary MOV loads and stores, including immediate stores.
+     The register/memory forms are not marked Optimize in the table.  */
+  if (optimize_for_space && !pp.no_optimize
+      && i.tm.mnem_off == MN_mov && i.mem_operands == 1
+      && i.tm.opcode_space == SPACE_BASE
+      && ((i.tm.base_opcode & ~3) == 0x88
+	  || (i.tm.base_opcode | 1) == 0xc7))
+    shorten_i386_index ((i.flags[0] & Operand_Mem) ? 0 : 1, false);
 
   /* Past optimization there's no need to distinguish encoding_evex,
      encoding_evex512, and encoding_egpr anymore.  */
