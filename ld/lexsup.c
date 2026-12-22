@@ -223,6 +223,9 @@ static const struct ld_option ld_options[] =
     's', NULL, N_("Strip all symbols"), TWO_DASHES },
   { {"strip-debug", no_argument, NULL, 'S'},
     'S', NULL, N_("Strip debugging symbols"), TWO_DASHES },
+  { {"strip-build-metadata", no_argument, NULL, OPTION_STRIP_BUILD_METADATA},
+    '\0', NULL, N_("Omit optional compiler metadata from final ELF links"),
+    TWO_DASHES },
   { {"strip-discarded", no_argument, NULL, OPTION_STRIP_DISCARDED},
     '\0', NULL, N_("Strip symbols in discarded sections"), TWO_DASHES },
   { {"no-strip-discarded", no_argument, NULL, OPTION_NO_STRIP_DISCARDED},
@@ -1372,6 +1375,9 @@ parse_args (unsigned argc, char **argv)
 	  break;
 	case 's':
 	  link_info.strip = strip_all;
+	  break;
+	case OPTION_STRIP_BUILD_METADATA:
+	  config.strip_build_metadata = true;
 	  break;
 	case OPTION_STRIP_DISCARDED:
 	  link_info.strip_discarded = true;

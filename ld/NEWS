@@ -1,5 +1,8 @@
 -*- text -*-
 
+* The --strip-build-metadata option omits optional compiler metadata
+  from final ELF links without implying symbol or debug stripping.
+
 * Add the RISC-V --relax-tbljal[=zcmt] and --no-relax-tbljal options for
   opt-in Zcmt table-jump relaxation in non-position-independent executable
   links.  An omitted scheme selects zcmt; unsupported schemes are errors.

@@ -293,6 +293,9 @@ typedef struct
   /* If set, generation of ELF section header should be suppressed.  */
   bool no_section_header;
 
+  /* If set, omit optional compiler metadata from final ELF links.  */
+  bool strip_build_metadata;
+
   /* The rpath separation character.  Usually ':'.  */
   char rpath_separator;
 

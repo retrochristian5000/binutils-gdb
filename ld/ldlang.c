@@ -2745,6 +2745,27 @@ lang_discard_section_p (asection *section)
   return discard;
 }
 
+/* Omit only plain non-allocated compiler metadata.  Leave sections
+   that the script keeps, renames or puts in a custom layout alone.  */
+
+static bool
+lang_omit_build_metadata (asection *section)
+{
+  if (!config.strip_build_metadata || bfd_link_relocatable (&link_info)
+      || lang_phdr_list != NULL
+      || (section->flags & (SEC_ALLOC | SEC_LOAD | SEC_KEEP | SEC_RELOC)) != 0
+      || bfd_get_flavour (link_info.output_bfd) != bfd_target_elf_flavour
+      || bfd_get_flavour (section->owner) != bfd_target_elf_flavour
+      || (strcmp (section->name, ".comment") != 0
+	  && strcmp (section->name, ".GCC.command.line") != 0))
+    return false;
+
+  const Elf_Internal_Shdr *hdr = &elf_section_data (section)->this_hdr;
+  return (hdr->sh_type == SHT_PROGBITS
+	  && (hdr->sh_flags & ~(bfd_vma) (SHF_MERGE | SHF_STRINGS)) == 0
+	  && hdr->sh_link == 0 && hdr->sh_info == 0);
+}
+
 /* Return TRUE if SECTION is never going to be added to output statement
    OUTPUT.  lang_add_section() definitely won't do anything with SECTION
    if this returns TRUE.  It may do something (or not) if this returns FALSE.
@@ -2868,6 +2889,15 @@ lang_add_section (lang_statement_list_type *ptr,
       keep = bfd_lookup_section_flags (&link_info, sflag_info, section);
       if (!keep)
 	return;
+    }
+
+  if (section->output_section == NULL
+      && config.strip_build_metadata
+      && strcmp (output->name, section->name) == 0
+      && lang_omit_build_metadata (section))
+    {
+      section->output_section = bfd_abs_section_ptr;
+      return;
     }
 
   /* We don't copy the SEC_NEVER_LOAD flag from an input section
@@ -7874,7 +7904,8 @@ lang_place_orphans (void)
 
 	      if (file->flags.just_syms)
 		bfd_link_just_syms (file->the_bfd, s, &link_info);
-	      else if (lang_discard_section_p (s))
+	      else if (lang_discard_section_p (s)
+		       || lang_omit_build_metadata (s))
 		s->output_section = bfd_abs_section_ptr;
 	      else if (strcmp (s->name, "COMMON") == 0)
 		{

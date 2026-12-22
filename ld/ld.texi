@@ -1197,6 +1197,16 @@ Omit all symbol information from the output file.
 @itemx --strip-debug
 Omit debugger symbol information (but not all symbols) from the output file.
 
+@kindex --strip-build-metadata
+@item --strip-build-metadata
+Omit non-allocated compiler comments (@code{.comment}) and recorded
+compiler options (@code{.GCC.command.line}) from final ELF links.
+This does not imply symbol or debug stripping or disable build IDs.  It
+leaves relocatable links and non-ELF output unchanged.  An explicit
+@code{KEEP} or a mapping to a different output section retains the
+metadata, and custom @code{PHDRS} layouts are not changed.
+Use @code{KEEP} if other sections refer to this metadata.
+
 @kindex --strip-discarded
 @kindex --no-strip-discarded
 @item --strip-discarded
