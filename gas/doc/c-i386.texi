@@ -660,7 +660,10 @@ using the same register as both base and index.  It also shortens
 base-less @code{mov} loads and stores with scale 1 or 2 when doing so
 does not change the default segment.  The same shortening is applied
 to memory operands of far-pointer loads and indirect far calls and
-jumps.
+jumps.  The same addressing change applies to @code{or}, including
+locked memory operations.  In 32-bit mode, @code{or} with a zero
+immediate and register destination is encoded as a same-register
+@code{test} when shorter, preserving the register and defined flags.
 @samp{-O0} turns off these optimizations.
 
 @end table

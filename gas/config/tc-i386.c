@@ -5172,6 +5172,40 @@ shorten_i386_index (unsigned int op, bool lea)
   return true;
 }
 
+/* Preserve OR's memory access and its defined flags when shrinking it.  */
+
+static void
+optimize_i386_or (void)
+{
+  if (flag_code != CODE_32BIT || i.tm.opcode_space != SPACE_BASE)
+    return;
+
+  if (i.mem_operands == 1)
+    {
+      shorten_i386_index ((i.flags[0] & Operand_Mem) ? 0 : 1, false);
+      return;
+    }
+
+  /* OR with a zero immediate leaves the register unchanged and sets
+     the same flags as TEST reg,reg.  Do not replace a memory RMW with
+     a read, or rewrite OR AL,0, which is already two bytes.  */
+  if (i.operands == 2 && i.reg_operands == 1 && i.imm_operands == 1
+      && i.prefixes == 0 && pp.encoding == encoding_default
+      && i.reloc[0] == NO_RELOC && i.op[0].imms->X_op == O_constant
+      && i.op[0].imms->X_add_number == 0
+      && !(i.types[1].bitfield.byte
+	   && i.op[1].regs->reg_type.bitfield.instance == Accum))
+    {
+      i.tm.base_opcode = 0x84;
+      i.tm.extension_opcode = None;
+      i.tm.opcode_modifier.modrm = 1;
+      i.tm.opcode_modifier.w = 1;
+      copy_operand (0, 1);
+      i.reg_operands = 2;
+      i.imm_operands = 0;
+    }
+}
+
 /* Try the shortest encoding by shortening operand size.  */
 
 static void
@@ -8110,6 +8144,9 @@ i386_assemble (char *line)
 	  break;
 	}
     }
+
+  if (optimize_for_space && !pp.no_optimize && i.tm.mnem_off == MN_or)
+    optimize_i386_or ();
 
   /* Past optimization there's no need to distinguish encoding_evex,
      encoding_evex512, and encoding_egpr anymore.  */
