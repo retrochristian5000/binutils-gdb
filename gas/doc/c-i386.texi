@@ -654,7 +654,10 @@ same (register) operand specified twice will also be changed to TEST.
 
 @samp{-Os} includes @samp{-O2} optimization plus encodes 16-bit, 32-bit
 and 64-bit register tests with immediate as 8-bit register test with
-immediate.  @samp{-O0} turns off this optimization.
+immediate.  In 32-bit mode, it also shortens base-less @code{lea}
+operands with scale 2 and no displacement or an 8-bit displacement,
+using the same register as both base and index.
+@samp{-O0} turns off these optimizations.
 
 @end table
 @c man end

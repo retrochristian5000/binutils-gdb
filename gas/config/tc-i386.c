@@ -5152,6 +5152,25 @@ optimize_encoding (void)
 
   if (i.tm.mnem_off == MN_lea)
     {
+      /* In 32-bit mode, (,%reg,2) needs a disp32 even when the
+	 displacement is zero.  Use the same register as base and
+	 index, with scale 1, to omit it or use a disp8.  LEA does
+	 not access memory, so the default segment is irrelevant.  */
+      if (optimize_for_space && flag_code == CODE_32BIT
+	  && !i.prefix[ADDR_PREFIX]
+	  && pp.disp_encoding == disp_encoding_default
+	  && i.reloc[0] == NO_RELOC
+	  && !i.base_reg && i.index_reg
+	  && i.index_reg->reg_num != RegIZ && i.log2_scale_factor == 1
+	  && (!i.disp_operands
+	      || (i.op[0].disps->X_op == O_constant
+		  && i.types[0].bitfield.disp8)))
+	{
+	  i.base_reg = i.index_reg;
+	  i.log2_scale_factor = 0;
+	  return;
+	}
+
       /* Optimize: -O:
 	   lea symbol, %rN    -> mov $symbol, %rN
 	   lea (%rM), %rN     -> mov %rM, %rN

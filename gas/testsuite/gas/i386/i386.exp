@@ -666,6 +666,9 @@ if [gas_32_check] then {
     run_dump_test "optimize16-Os"
     run_dump_test "noopt"
     run_dump_test "lea-optimize"
+    if { [is_elf_format] } {
+	run_dump_test "lea32-size"
+    }
     run_dump_test "lea16-optimize"
     run_dump_test "lea16-optimize2"
     run_dump_test "align-branch-1a"
