@@ -10,6 +10,7 @@
 .*:20: Error: data size .* `vaddps'
 .*:21: Error: data size .* `vaddpd'
 .*:25: Error: same type of prefix .*
+.*:26: Error: same type of prefix .*
 .*:31: Error: `xacquire' is not supported on `i386'
 .*:32: Error: `notrack' is not supported on `i386'
 .*:33: Error: `bnd' is not supported on `i386'
@@ -44,7 +45,7 @@ GAS LISTING .*
 [ 	]*23[ 	]+\.Lsegment:
 [ 	]*24[ 	]+\?\?\?\? 368B4500[ 	]+ss mov		%ss:\(%ebp\), %eax
 [ 	]*25[ 	]+ss mov		%ds:\(%ebp\), %eax
-[ 	]*26[ 	]+\?\?\?\? 3E8B4500[ 	]+ds mov		%ss:\(%ebp\), %eax
+[ 	]*26[ \t]+ds mov		%ss:\(%ebp\), %eax
 [ 	]*27[ 	]+\?\?\?\? 3E8B4500[ 	]+ds mov		%ds:\(%ebp\), %eax
 [ 	]*28[ 	]*
 [ 	]*[0-9]+[ 	]+\.L386:

@@ -11756,14 +11756,14 @@ process_operands (void)
 	}
     }
 
-  /* If a segment was explicitly specified, and the specified segment
-     is neither the default nor the one already recorded from a prefix,
-     use an opcode prefix to select it.  If we never figured out what
-     the default segment is, then default_seg will be zero at this
-     point, and the specified segment prefix will always be used.  */
+  /* Omit a redundant default segment only when no segment prefix was
+     explicitly supplied.  If both the instruction and its operand specify
+     a segment, they must agree, even when the operand names the default.
+     Otherwise add_prefix diagnoses the conflicting prefixes.  */
   if (i.seg[0]
-      && i.seg[0] != default_seg
-      && i386_seg_prefixes[i.seg[0]->reg_num] != i.prefix[SEG_PREFIX])
+      && (i.prefix[SEG_PREFIX]
+	  ? i386_seg_prefixes[i.seg[0]->reg_num] != i.prefix[SEG_PREFIX]
+	  : i.seg[0] != default_seg))
     {
       if (!add_prefix (i386_seg_prefixes[i.seg[0]->reg_num]))
 	return 0;
