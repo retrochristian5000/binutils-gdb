@@ -9719,7 +9719,7 @@ fi
 if test "${enable_host_shared+set}" = set; then :
   enableval=$enable_host_shared; host_shared=$enableval
  case $host in
-   x86_64-*-darwin* | aarch64-*-darwin*)
+   x86_64-*-darwin* | aarch64-*-darwin* | arm64e-*-darwin*)
      if test x$host_shared != xyes ; then
        # PIC is the default, and actually cannot be switched off.
        { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: PIC code is required for the configured host; host-shared setting ignored." >&5
@@ -9737,7 +9737,7 @@ $as_echo "$as_me: WARNING: PIC code is required for PIE host executables host-sh
 else
   case $host in
   # 64B x86_64 and Aarch64 Darwin default to PIC.
-  x86_64-*-darwin* | aarch64-*-darwin*) host_shared=yes ;;
+  x86_64-*-darwin* | aarch64-*-darwin* | arm64e-*-darwin*) host_shared=yes ;;
   # 32B and powerpc64 Darwin must use PIC to link PIE exes.
   *-*-darwin*) host_shared=$host_pie ;;
   *) host_shared=no;;

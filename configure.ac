@@ -2104,7 +2104,7 @@ AC_ARG_ENABLE(host-shared,
 		[build host code as shared libraries])],
 [host_shared=$enableval
  case $host in
-   x86_64-*-darwin* | aarch64-*-darwin*)
+   x86_64-*-darwin* | aarch64-*-darwin* | arm64e-*-darwin*)
      if test x$host_shared != xyes ; then
        # PIC is the default, and actually cannot be switched off.
        AC_MSG_WARN([PIC code is required for the configured host; host-shared setting ignored.])
@@ -2119,7 +2119,7 @@ AC_ARG_ENABLE(host-shared,
  esac],
 [case $host in
   # 64B x86_64 and Aarch64 Darwin default to PIC.
-  x86_64-*-darwin* | aarch64-*-darwin*) host_shared=yes ;;
+  x86_64-*-darwin* | aarch64-*-darwin* | arm64e-*-darwin*) host_shared=yes ;;
   # 32B and powerpc64 Darwin must use PIC to link PIE exes.
   *-*-darwin*) host_shared=$host_pie ;;
   *) host_shared=no;;

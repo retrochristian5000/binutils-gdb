@@ -704,6 +704,8 @@ cpusubtype (unsigned long cpu_type, unsigned long cpu_subtype, char *buffer)
 	  return strcat (buffer, " (ARM64_ALL)");
 	case BFD_MACH_O_CPU_SUBTYPE_ARM64_V8:
 	  return strcat (buffer, " (ARM64_V8)");
+	case BFD_MACH_O_CPU_SUBTYPE_ARM64E:
+	  return strcat (buffer, " (ARM64E)");
 	default:
 	  break;
 	}
