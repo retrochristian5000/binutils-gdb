@@ -188,7 +188,7 @@ esac
 
 targ_cpu=`echo $targ | sed 's/^\([^-]*\)-\([^-]*\)-\(.*\)$/\1/'`
 case "${targ_cpu}" in
-aarch64*)	 targ_archs="bfd_aarch64_arch bfd_arm_arch";;
+aarch64* | arm64e)	 targ_archs="bfd_aarch64_arch bfd_arm_arch";;
 alpha*)		 targ_archs=bfd_alpha_arch ;;
 am33_2.0*)	 targ_archs=bfd_mn10300_arch ;;
 arc*)		 targ_archs=bfd_arc_arch ;;
@@ -246,7 +246,7 @@ esac
 case "${targ}" in
 # START OF targmatch.h
 #ifdef BFD64
-  aarch64-*-darwin*)
+  aarch64-*-darwin* | arm64e-*-darwin*)
     targ_defvec=aarch64_mach_o_vec
     targ_selvecs="arm_mach_o_vec mach_o_le_vec mach_o_be_vec mach_o_fat_vec"
     targ_archs="$targ_archs bfd_i386_arch bfd_powerpc_arch bfd_rs6000_arch"

@@ -6275,6 +6275,9 @@ enum bfd_reloc_code_real
   /* Address of a GOT entry.  */
   BFD_RELOC_MACH_O_ARM64_POINTER_TO_GOT,
 
+  /* Mach-O ARM64 authenticated pointer with signing metadata in the section.  */
+  BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER,
+
   /* This is a 32 bit reloc for the microblaze that stores the low 16
      bits of a value.  */
   BFD_RELOC_MICROBLAZE_32_LO,

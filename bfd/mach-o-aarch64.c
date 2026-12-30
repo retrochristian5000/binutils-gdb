@@ -31,7 +31,7 @@
 
 #define bfd_mach_o_canonicalize_one_reloc \
   bfd_mach_o_arm64_canonicalize_one_reloc
-#define bfd_mach_o_swap_reloc_out NULL
+#define bfd_mach_o_swap_reloc_out bfd_mach_o_arm64_swap_reloc_out
 
 #define bfd_mach_o_bfd_reloc_type_lookup bfd_mach_o_arm64_bfd_reloc_type_lookup
 #define bfd_mach_o_bfd_reloc_name_lookup bfd_mach_o_arm64_bfd_reloc_name_lookup
@@ -62,17 +62,32 @@ bfd_mach_o_arm64_mkobject (bfd *abfd)
     return false;
 
   mdata = bfd_mach_o_get_data (abfd);
-  mdata->header.magic = BFD_MACH_O_MH_MAGIC;
+  mdata->header.magic = BFD_MACH_O_MH_MAGIC_64;
   mdata->header.cputype = BFD_MACH_O_CPU_TYPE_ARM64;
   mdata->header.cpusubtype = BFD_MACH_O_CPU_SUBTYPE_ARM64_ALL;
   mdata->header.byteorder = BFD_ENDIAN_LITTLE;
-  mdata->header.version = 1;
+  mdata->header.version = 2;
 
   return true;
 }
 
 /* In case we're on a 32-bit machine, construct a 64-bit "-1" value.  */
 #define MINUS_ONE (~ (bfd_vma) 0)
+
+/* A final link needs to emit dyld authenticated fixups, not an ordinary
+   absolute pointer.  Until that implementation exists, never apply this
+   relocation with generic BFD arithmetic.  Object copying can still
+   preserve the relocation record and its original eight section bytes.  */
+static bfd_reloc_status_type
+arm64_auth_reloc (bfd *abfd ATTRIBUTE_UNUSED, arelent *rel ATTRIBUTE_UNUSED,
+		  asymbol *sym ATTRIBUTE_UNUSED, void *data ATTRIBUTE_UNUSED,
+		  asection *sec ATTRIBUTE_UNUSED, bfd *out ATTRIBUTE_UNUSED,
+		  char **message)
+{
+  if (message != NULL)
+    *message = _("Mach-O authenticated pointer requires an ARM64e linker");
+  return bfd_reloc_notsupported;
+}
 
 static reloc_howto_type arm64_howto_table[]=
 {
@@ -144,6 +159,11 @@ static reloc_howto_type arm64_howto_table[]=
 	 complain_overflow_bitfield,
 	 NULL, "PTR_TO_GOT",
 	 false, 0xffffffff, 0xffffffff, true),
+  /* 16: signing schema is carried in the original section contents.  */
+  HOWTO (BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER, 0, 8, 64,
+	 false, 0, complain_overflow_dont,
+	 arm64_auth_reloc, "AUTHENTICATED_POINTER",
+	 false, 0, 0, false),
 };
 
 static bool
@@ -168,13 +188,24 @@ bfd_mach_o_arm64_canonicalize_one_reloc (bfd *       abfd,
 
   if (reloc.r_type == BFD_MACH_O_ARM64_RELOC_ADDEND)
     {
-      if (reloc.r_length == 2 && reloc.r_pcrel == 0)
+      if (reloc.r_length == 2 && reloc.r_pcrel == 0 && !reloc.r_extern)
 	{
 	  res->sym_ptr_ptr = &bfd_abs_section_ptr->symbol;
-	  res->addend = reloc.r_value;
+	  /* The 24-bit explicit addend is signed.  */
+	  res->addend = (bfd_vma) ((bfd_signed_vma) (reloc.r_value ^ 0x800000)
+				  - 0x800000);
 	  res->howto = &arm64_howto_table[10];
 	  return true;
 	}
+      return false;
+    }
+
+  if (reloc.r_type == BFD_MACH_O_ARM64_RELOC_AUTHENTICATED_POINTER
+      && (reloc.r_length != 3 || reloc.r_pcrel || !reloc.r_extern
+	  || bfd_mach_o_get_data (abfd)->symtab == NULL
+	  || reloc.r_value >= bfd_mach_o_get_data (abfd)->symtab->nsyms))
+    {
+      bfd_set_error (bfd_error_bad_value);
       return false;
     }
 
@@ -268,9 +299,116 @@ bfd_mach_o_arm64_canonicalize_one_reloc (bfd *       abfd,
 	  return true;
 	}
       break;
+    case BFD_MACH_O_ARM64_RELOC_AUTHENTICATED_POINTER:
+      res->howto = &arm64_howto_table[16];
+      return true;
     default:
       break;
     }
+  return false;
+}
+
+/* Serialize the same relocation forms admitted by the reader.  Do not
+   change the packed authentication metadata in the section contents.  */
+static bool
+bfd_mach_o_arm64_swap_reloc_out (arelent *rel, bfd_mach_o_reloc_info *info)
+{
+  asymbol *sym;
+
+  if (rel->sym_ptr_ptr == NULL || *rel->sym_ptr_ptr == NULL
+      || rel->howto == NULL || rel->address > 0x7fffffff)
+    goto bad;
+  sym = *rel->sym_ptr_ptr;
+  info->r_address = rel->address;
+  info->r_scattered = 0;
+  switch (rel->howto->type)
+    {
+    case BFD_RELOC_64: case BFD_RELOC_32: case BFD_RELOC_16:
+    case BFD_RELOC_8: case BFD_RELOC_64_PCREL: case BFD_RELOC_32_PCREL:
+    case BFD_RELOC_16_PCREL:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_UNSIGNED;
+      info->r_length = rel->howto->size == 8 ? 3 :
+		       rel->howto->size == 4 ? 2 :
+		       rel->howto->size == 2 ? 1 : 0;
+      info->r_pcrel = rel->howto->pc_relative;
+      break;
+    case BFD_RELOC_MACH_O_SUBTRACTOR32:
+    case BFD_RELOC_MACH_O_SUBTRACTOR64:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_SUBTRACTOR;
+      info->r_length = rel->howto->size == 8 ? 3 : 2;
+      info->r_pcrel = 0;
+      break;
+    case BFD_RELOC_AARCH64_CALL26:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_BRANCH26;
+      info->r_length = 2;
+      info->r_pcrel = 1;
+      break;
+    case BFD_RELOC_AARCH64_ADR_HI21_PCREL:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_PAGE21;
+      info->r_length = 2;
+      info->r_pcrel = 1;
+      break;
+    case BFD_RELOC_AARCH64_LDST16_LO12:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_PAGEOFF12;
+      info->r_length = 2;
+      info->r_pcrel = 0;
+      break;
+    case BFD_RELOC_MACH_O_ARM64_GOT_LOAD_PAGE21:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_GOT_LOAD_PAGE21;
+      info->r_length = 2;
+      info->r_pcrel = 1;
+      break;
+    case BFD_RELOC_MACH_O_ARM64_GOT_LOAD_PAGEOFF12:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_GOT_LOAD_PAGEOFF12;
+      info->r_length = 2;
+      info->r_pcrel = 0;
+      break;
+    case BFD_RELOC_MACH_O_ARM64_POINTER_TO_GOT:
+      info->r_type = BFD_MACH_O_ARM64_RELOC_POINTER_TO_GOT;
+      info->r_length = 2;
+      info->r_pcrel = 1;
+      break;
+    case BFD_RELOC_MACH_O_ARM64_ADDEND:
+      if ((bfd_signed_vma) rel->addend < -0x800000
+	  || (bfd_signed_vma) rel->addend > 0x7fffff)
+	goto bad;
+      info->r_type = BFD_MACH_O_ARM64_RELOC_ADDEND;
+      info->r_length = 2;
+      info->r_pcrel = 0;
+      info->r_extern = 0;
+      info->r_value = rel->addend & 0xffffff;
+      return true;
+    case BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER:
+      if (sym->flags & BSF_SECTION_SYM || rel->addend != 0)
+	goto bad;
+      info->r_type = BFD_MACH_O_ARM64_RELOC_AUTHENTICATED_POINTER;
+      info->r_length = 3;
+      info->r_pcrel = 0;
+      break;
+    default:
+      goto bad;
+    }
+
+  if (sym->flags & BSF_SECTION_SYM)
+    {
+      if (sym->section == NULL || sym->section->output_section == NULL)
+	goto bad;
+      info->r_extern = 0;
+      info->r_value = sym->section->output_section->target_index;
+    }
+  else
+    {
+      info->r_extern = 1;
+      if (sym->udata.i > 0xffffff)
+	goto bad;
+      info->r_value = sym->udata.i;
+    }
+  if (info->r_value > 0xffffff)
+    goto bad;
+  return true;
+
+ bad:
+  bfd_set_error (bfd_error_bad_value);
   return false;
 }
 
@@ -290,8 +428,12 @@ bfd_mach_o_arm64_bfd_reloc_type_lookup (bfd *abfd ATTRIBUTE_UNUSED,
 
 static reloc_howto_type *
 bfd_mach_o_arm64_bfd_reloc_name_lookup (bfd *abfd ATTRIBUTE_UNUSED,
-				      const char *name ATTRIBUTE_UNUSED)
+				      const char *name)
 {
+  unsigned int i;
+  for (i = 0; i < ARRAY_SIZE (arm64_howto_table); i++)
+    if (strcasecmp (name, arm64_howto_table[i].name) == 0)
+      return &arm64_howto_table[i];
   return NULL;
 }
 

@@ -6178,6 +6178,10 @@ ENUM
   BFD_RELOC_MACH_O_ARM64_POINTER_TO_GOT
 ENUMDOC
   Address of a GOT entry.
+ENUM
+  BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER
+ENUMDOC
+  Mach-O ARM64 authenticated pointer with signing metadata in the section.
 
 ENUM
   BFD_RELOC_MICROBLAZE_32_LO
