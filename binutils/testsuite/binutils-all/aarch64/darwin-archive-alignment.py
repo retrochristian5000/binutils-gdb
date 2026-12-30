@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Verify GNU ar writes Darwin-compatible maps and exact, aligned objects."""
+import os
 import pathlib
 import runpy
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 fixture = runpy.run_path(str(pathlib.Path(__file__).with_name(
     'arm64e-macho-relocs.py')))['fixture']
@@ -80,6 +82,45 @@ def main():
         subprocess.run([ranlib, '-D', str(archive)], check=True)
         verify(archive, objects)
         assert archive.read_bytes() == original
+        # Touch only the date of an existing Darwin index; preserve all
+        # member bytes and the complete symbol table.
+        date = slice(24, 36)
+        assert int(original[date]) == 0
+        os.utime(archive, (1000000000, 1000000000))
+        subprocess.run([ranlib, '-U', '-t', str(archive)], check=True)
+        touched = archive.read_bytes()
+        assert int(touched[date]) >= int(time.time()) - 1
+        assert touched[:24] + touched[36:] == original[:24] + original[36:]
+        verify(archive, objects)
+        mtime = archive.stat().st_mtime_ns
+        subprocess.run([ranlib, '-U', '-t', str(archive)], check=True)
+        assert archive.read_bytes() == touched
+        assert archive.stat().st_mtime_ns == mtime
+        subprocess.run([ranlib, '-D', '-t', str(archive)], check=True)
+        assert archive.read_bytes() == original
+        subprocess.run([ranlib, '-U', '-t', str(archive)], check=True,
+                       env=dict(os.environ, SOURCE_DATE_EPOCH='1234567890'))
+        assert int(archive.read_bytes()[date]) == 1234567950
+        subprocess.run([ranlib, '-D', '-t', str(archive)], check=True)
+        for args in (['-D'], ['-t'], ['--invalid-option', str(archive)]):
+            assert subprocess.run([ranlib, *args], capture_output=True).returncode != 0
+        # Reject an oversized string table or an unterminated symbol
+        # name, rather than indexing bytes outside the Darwin map.
+        mapdata = 80  # 8-byte magic + 60-byte header + 12-byte map name.
+        count = struct.unpack_from('<I', original, mapdata)[0]
+        pos = mapdata + 4 + count
+        for kind in ('size', 'nul'):
+            malformed = root / f'malformed-{kind}.a'
+            corrupt = bytearray(original)
+            if kind == 'size':
+                struct.pack_into('<I', corrupt, pos, 0xffffffff)
+            else:
+                n = struct.unpack_from('<I', corrupt, pos)[0]
+                corrupt[pos + 4:pos + 4 + n] = b'X' * n
+            malformed.write_bytes(corrupt)
+            assert subprocess.run([ranlib, '-U', '-t', str(malformed)],
+                                  capture_output=True).returncode != 0
+            assert malformed.read_bytes() == corrupt
         # Reopen an existing archive with an extended-name map and replace a
         # long-name member.  Its exact contents and updated index must survive.
         longname = 'long member with spaces.o'
@@ -88,7 +129,7 @@ def main():
         objects[longname] = (replacement.read_bytes(), objects[longname][1])
         subprocess.run([ar, 'rD', str(archive), str(replacement)], check=True)
         verify(archive, objects)
-    print('Darwin archive alignment, symbol index, exact members and deterministic reindex passed')
+    print('Darwin alignment, index, exact members, deterministic reindex and timestamp checks passed')
 
 
 if __name__ == '__main__':

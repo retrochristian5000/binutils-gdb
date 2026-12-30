@@ -1092,14 +1092,36 @@ do_slurp_bsd_armap (bfd *abfd)
   bfd_size_type parsed_size;
   size_t amt, string_size;
   carsym *set;
+  file_ptr map_header = bfd_tell (abfd);
+  struct ar_hdr *hdr;
+  char date[sizeof (hdr->ar_date) + 1], *end;
+  long timestamp;
 
   BFD_ASSERT (!bfd_is_fake_archive (abfd));
 
+  if (map_header < 0)
+    return false;
   mapdata = (struct areltdata *) _bfd_read_ar_hdr (abfd);
   if (mapdata == NULL)
     return false;
+  hdr = (struct ar_hdr *) mapdata->arch_header;
+  memcpy (date, hdr->ar_date, sizeof (hdr->ar_date));
+  date[sizeof (hdr->ar_date)] = 0;
+  errno = 0;
+  timestamp = strtol (date, &end, 10);
+  while (*end == ' ')
+    end++;
   parsed_size = mapdata->parsed_size;
   free (mapdata);
+  if (errno == ERANGE || timestamp < 0 || *end != 0)
+    {
+      bfd_set_error (bfd_error_malformed_archive);
+      return false;
+    }
+  /* ranlib -t must compare the existing index timestamp and must never
+     assume that its header is at a particular offset.  */
+  ardata->armap_timestamp = timestamp;
+  ardata->armap_datepos = map_header + offsetof (struct ar_hdr, ar_date);
   /* PR 17512: file: 883ff754.  */
   /* PR 17512: file: 0458885f.  */
   if (parsed_size < BSD_SYMDEF_COUNT_SIZE + BSD_STRING_COUNT_SIZE)
@@ -1123,8 +1145,13 @@ do_slurp_bsd_armap (bfd *abfd)
     }
 
   rbase = raw_armap + BSD_SYMDEF_COUNT_SIZE;
+  string_size = H_GET_32 (abfd, rbase + amt);
+  if (string_size > parsed_size - amt)
+    {
+      bfd_set_error (bfd_error_malformed_archive);
+      goto release_armap;
+    }
   stringbase = (char *) rbase + amt + BSD_STRING_COUNT_SIZE;
-  string_size = parsed_size - amt;
 
   ardata->symdef_count = amt / BSD_SYMDEF_SIZE;
   if (_bfd_mul_overflow (ardata->symdef_count, sizeof (carsym), &amt))
@@ -1141,7 +1168,8 @@ do_slurp_bsd_armap (bfd *abfd)
        counter++, set++, rbase += BSD_SYMDEF_SIZE)
     {
       unsigned nameoff = H_GET_32 (abfd, rbase);
-      if (nameoff >= string_size)
+      if (nameoff >= string_size
+	  || memchr (stringbase + nameoff, 0, string_size - nameoff) == NULL)
 	{
 	  bfd_set_error (bfd_error_malformed_archive);
 	  goto release_armap;
@@ -2831,54 +2859,79 @@ _bfd_archive_bsd_update_armap_timestamp (bfd *arch)
 {
   struct stat archstat;
   struct ar_hdr hdr;
+  struct artdata *ardata = bfd_ardata (arch);
+  long timestamp;
+  time_t now;
+  char date[sizeof (hdr.ar_date) + 1];
+  int len;
 
-  /* If creating deterministic archives, just leave the timestamp as-is.  */
+  if (ardata->armap_datepos <= 0)
+    {
+      bfd_set_error (bfd_error_no_armap);
+      return true;
+    }
+
+  /* An explicit deterministic touch must zero a previously nonzero map
+     date, but must not rewrite an already deterministic archive.  */
   if ((arch->flags & BFD_DETERMINISTIC_OUTPUT) != 0)
-    return true;
-
-  /* Flush writes, get last-write timestamp from file, and compare it
-     to the timestamp IN the file.  */
-  bfd_flush (arch);
-  if (bfd_stat (arch, &archstat) == -1)
+    timestamp = 0;
+  else
     {
-      bfd_perror (_("Reading archive file mod timestamp"));
+      if (bfd_flush (arch) != 0)
+	{
+	  bfd_set_error (bfd_error_system_call);
+	  return true;
+	}
+      if (bfd_stat (arch, &archstat) != 0)
+	return true;
 
-      /* Can't read mod time for some reason.  */
-      return true;
+      /* SOURCE_DATE_EPOCH applies to a touch just as to a newly written
+	 BSD map.  Otherwise a current map needs no rewrite.  */
+      if (getenv ("SOURCE_DATE_EPOCH") == NULL
+	  && archstat.st_mtime <= ardata->armap_timestamp)
+	return true;
+
+      now = bfd_get_current_time (0);
+      /* A write changes the filesystem mtime to the current time.  A
+	 copied archive may be much older; its previous mtime is not
+	 sufficient for a fresh map date.  Preserve explicit future mtimes. */
+      if (getenv ("SOURCE_DATE_EPOCH") == NULL && now < archstat.st_mtime)
+	now = archstat.st_mtime;
+      if (now < 0 || (time_t) (long) now != now
+	  || (long) now > LONG_MAX - ARMAP_TIME_OFFSET)
+	{
+	  bfd_set_error (bfd_error_file_too_big);
+	  return true;
+	}
+      timestamp = (long) now + ARMAP_TIME_OFFSET;
     }
 
-  if (((long) archstat.st_mtime) <= bfd_ardata (arch)->armap_timestamp)
-    /* OK by the linker's rules.  */
+  if (timestamp == ardata->armap_timestamp)
     return true;
 
-  if (getenv ("SOURCE_DATE_EPOCH") != NULL
-      && bfd_ardata (arch)->armap_timestamp == bfd_get_current_time (0) + ARMAP_TIME_OFFSET)
-    /* If the archive's timestamp has been set to SOURCE_DATE_EPOCH
-       then leave it as-is.  */
-    return true;
-  
-  /* Update the timestamp.  */
-  bfd_ardata (arch)->armap_timestamp = archstat.st_mtime + ARMAP_TIME_OFFSET;
-
-  /* Prepare an ASCII version suitable for writing.  */
+  /* A BSD header has exactly twelve decimal timestamp characters.  Never
+     silently truncate an out-of-range time.  */
+  len = snprintf (date, sizeof (date), "%ld", timestamp);
+  if (len < 0 || (size_t) len >= sizeof (date))
+    {
+      bfd_set_error (bfd_error_file_too_big);
+      return true;
+    }
   memset (hdr.ar_date, ' ', sizeof (hdr.ar_date));
-  _bfd_ar_spacepad (hdr.ar_date, sizeof (hdr.ar_date), "%ld",
-		    bfd_ardata (arch)->armap_timestamp);
+  memcpy (hdr.ar_date, date, len);
 
-  /* Write it into the file.  */
-  bfd_ardata (arch)->armap_datepos = (SARMAG
-				      + offsetof (struct ar_hdr, ar_date[0]));
-  if (bfd_seek (arch, bfd_ardata (arch)->armap_datepos, SEEK_SET) != 0
-      || (bfd_write (hdr.ar_date, sizeof (hdr.ar_date), arch)
-	  != sizeof (hdr.ar_date)))
+  if (bfd_seek (arch, ardata->armap_datepos, SEEK_SET) != 0
+      || bfd_write (hdr.ar_date, sizeof (hdr.ar_date), arch)
+	 != sizeof (hdr.ar_date))
+    return true;
+  if (bfd_flush (arch) != 0)
     {
-      bfd_perror (_("Writing updated armap timestamp"));
-
-      /* Some error while writing.  */
+      bfd_set_error (bfd_error_system_call);
       return true;
     }
 
-  /* We updated the timestamp successfully.  */
+  ardata->armap_timestamp = timestamp;
+  /* FALSE denotes a successful change, not an error (see above).  */
   return false;
 }
 

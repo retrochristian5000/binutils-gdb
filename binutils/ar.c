@@ -664,17 +664,19 @@ ranlib_main (int argc, char **argv)
 	    fatal (_("sorry - this program has been built without plugin support\n"));
 	  bfd_plugin_set_plugin (optarg);
 	  break;
+	default:
+	  ranlib_usage (0);
 	}
     }
-
-  if (argc < 2)
-    ranlib_usage (0);
 
   if (show_help)
     ranlib_usage (1);
 
   if (show_version)
     print_version ("ranlib");
+
+  if (optind >= argc)
+    ranlib_usage (0);
 
   default_deterministic ();
 
@@ -1611,7 +1613,7 @@ ranlib_touch (const char *archname)
 {
 #ifdef __GO32__
   /* I don't think updating works on go32.  */
-  ranlib_only (archname);
+  return ranlib_only (archname);
 #else
   int f;
   bfd *arch;
@@ -1644,9 +1646,20 @@ ranlib_touch (const char *archname)
   if (deterministic)
     arch->flags |= BFD_DETERMINISTIC_OUTPUT;
 
+  /* The BSD hook returns false on a successful change, and may return
+     true on failure.  Check the actual BFD error rather than losing it.  */
+  bfd_set_error (bfd_error_no_error);
   bfd_update_armap_timestamp (arch);
+  if (bfd_get_error () != bfd_error_no_error)
+    {
+      bfd_nonfatal (archname);
+      bfd_close_all_done (arch);
+      return 1;
+    }
 
-  if (! bfd_close (arch))
+  /* We opened an existing read/write archive to edit its map date only.
+     Do not call the archive writer when closing it.  */
+  if (! bfd_close_all_done (arch))
     bfd_fatal (archname);
 #endif
   return 0;
