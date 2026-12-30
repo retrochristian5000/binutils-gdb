@@ -143,6 +143,7 @@ SUBSECTION
 #include "bfdlink.h"
 #include "plugin.h"
 #include "coff-bfd.h"
+#include <limits.h>
 
 #ifndef errno
 extern int errno;
@@ -1334,24 +1335,29 @@ bfd_slurp_armap (bfd *abfd)
       bfd_set_error (bfd_error_wrong_format);
       return false;
     }
-  else if (memcmp (nextname, "#1/20           ", 16) == 0)
+  else if (memcmp (nextname, "#1/12           ", 16) == 0
+	   || memcmp (nextname, "#1/20           ", 16) == 0)
     {
-      /* Mach-O has a special name for armap when the map is sorted by name.
-	 However because this name has a space it is slightly more difficult
-	 to check it.  */
+      /* Darwin pads both the ordinary and sorted extended map names so
+	 the map payload starts on an eight-byte boundary.  */
       struct ar_hdr hdr;
-      char extname[20];
+      char extname[20] = { 0 };
+      unsigned int len = nextname[3] == '1' ? 12 : 20;
 
-      if (bfd_read (&hdr, sizeof (hdr), abfd) != sizeof (hdr))
+      if (bfd_read (&hdr, sizeof (hdr), abfd) != sizeof (hdr)
+	  || bfd_read (extname, len, abfd) != len
+	  || bfd_seek (abfd, -(file_ptr) (sizeof (hdr) + len), SEEK_CUR) != 0)
 	return false;
-      /* Read the extended name.  We know its length.  */
-      if (bfd_read (extname, 20, abfd) != 20)
-	return false;
-      if (bfd_seek (abfd, -(file_ptr) (sizeof (hdr) + 20), SEEK_CUR) != 0)
-	return false;
-      if (memcmp (extname, "__.SYMDEF SORTED", 16) == 0
-	  || memcmp (extname, "__.SYMDEF", 9) == 0)
+      if ((len >= 16 && memcmp (extname, "__.SYMDEF SORTED", 16) == 0
+	   && (extname[16] == 0 || extname[16] == ' '))
+	  || (memcmp (extname, "__.SYMDEF", 9) == 0
+	      && (extname[9] == 0 || extname[9] == ' ')))
 	return do_slurp_bsd_armap (abfd);
+      if (memcmp (extname, "__.SYMDEF_64", 12) == 0)
+	{
+	  bfd_set_error (bfd_error_wrong_format);
+	  return false;
+	}
     }
 
   abfd->has_armap = false;
@@ -1876,6 +1882,8 @@ _bfd_archive_bsd44_construct_extended_name_table (bfd *abfd,
 {
   unsigned int maxname = ar_maxnamelen (abfd);
   bfd *current;
+  bool darwin = bfd_get_flavour (abfd) == bfd_target_mach_o_flavour;
+  unsigned int offset_mod8 = 0;
 
   *tablen = 0;
   *tabloc = NULL;
@@ -1896,11 +1904,25 @@ _bfd_archive_bsd44_construct_extended_name_table (bfd *abfd,
 	if (normal[len] == ' ')
 	  has_space = 1;
 
-      if (len > maxname || has_space)
+      if (darwin || len > maxname || has_space)
 	{
 	  struct ar_hdr *hdr = arch_hdr (current);
 
-	  len = (len + 3) & ~3;
+	  if (darwin)
+	    {
+	      /* Archive member headers are 60 bytes.  Use an extended
+		 filename even for short names to align the actual Mach-O
+		 object, without inserting bytes into the object itself.
+		 Either the aligned map or the archive magic precedes the
+		 first member.  The next header follows the original data
+		 and the ordinary even-byte archive padding.  */
+	      bfd_size_type size = arch_eltdata (current)->parsed_size;
+	      len++;
+	      len += (8 - ((offset_mod8 + sizeof (*hdr) + len) & 7)) & 7;
+	      offset_mod8 = ((size & 7) + (size & 1)) & 7;
+	    }
+	  else
+	    len = (len + 3) & ~3;
 	  arch_eltdata (current)->extra_size = len;
 	  _bfd_ar_spacepad (hdr->ar_name, maxname, "#1/%lu", len);
 	}
@@ -1933,9 +1955,13 @@ _bfd_bsd44_write_ar_hdr (bfd *archive, bfd *abfd)
       /* This is a BSD 4.4 extended name.  */
       const char *fullname = normalize (abfd, bfd_get_filename (abfd));
       unsigned int len = strlen (fullname);
-      unsigned int padded_len = (len + 3) & ~3;
+      unsigned int padded_len = arch_eltdata (abfd)->extra_size;
 
-      BFD_ASSERT (padded_len == arch_eltdata (abfd)->extra_size);
+      if (padded_len < len || padded_len - len > 8)
+	{
+	  bfd_set_error (bfd_error_bad_value);
+	  return false;
+	}
 
       if (!_bfd_ar_sizepad (hdr->ar_size, sizeof (hdr->ar_size),
 			    arch_eltdata (abfd)->parsed_size + padded_len))
@@ -1947,12 +1973,12 @@ _bfd_bsd44_write_ar_hdr (bfd *archive, bfd *abfd)
       if (bfd_write (fullname, len, archive) != len)
 	return false;
 
-      if (len & 3)
+      if (padded_len != len)
 	{
-	  static const char pad[3] = { 0, 0, 0 };
+	  static const char pad[8] = { 0 };
+	  unsigned int padding = padded_len - len;
 
-	  len = 4 - (len & 3);
-	  if (bfd_write (pad, len, archive) != len)
+	  if (bfd_write (pad, padding, archive) != padding)
 	    return false;
 	}
     }
@@ -2608,7 +2634,9 @@ _bfd_bsd_write_armap (bfd *arch,
 		      unsigned int orl_count,
 		      int stridx)
 {
-  int padit = stridx & 1;
+  bool darwin = bfd_get_flavour (arch) == bfd_target_mach_o_flavour;
+  unsigned int name_size = darwin ? 12 : 0;
+  unsigned int padit = darwin ? (8 - (stridx & 7)) & 7 : stridx & 1;
   unsigned int ranlibsize = orl_count * BSD_SYMDEF_SIZE;
   unsigned int stringsize = stridx + padit;
   /* Include 8 bytes to store ranlibsize and stringsize in output.  */
@@ -2622,7 +2650,15 @@ _bfd_bsd_write_armap (bfd *arch,
   long uid, gid;
   unsigned int namidx = 0;
 
-  first = mapsize + elength + sizeof (struct ar_hdr) + SARMAG;
+  if (darwin && (stridx < 0 || orl_count > UINT_MAX / BSD_SYMDEF_SIZE
+		 || stringsize > UINT_MAX - 8 - name_size
+		 || ranlibsize > UINT_MAX - stringsize - 8 - name_size))
+    {
+      bfd_set_error (bfd_error_file_too_big);
+      return false;
+    }
+  first = (file_ptr) mapsize + name_size + elength + sizeof (struct ar_hdr)
+    + SARMAG;
 
 #ifdef BFD64
   firstreal = first;
@@ -2651,8 +2687,16 @@ _bfd_bsd_write_armap (bfd *arch,
 	 its 4Gb limit.  */
       offset = (unsigned int) firstreal;
       if (firstreal != (file_ptr) offset)
-	return _bfd_archive_64_bit_write_armap (arch, elength, map,
-						orl_count, stridx);
+	{
+	  /* A GNU /SYM64/ index is not a Darwin __.SYMDEF_64 index.  */
+	  if (darwin)
+	    {
+	      bfd_set_error (bfd_error_file_too_big);
+	      return false;
+	    }
+	  return _bfd_archive_64_bit_write_armap (arch, elength, map,
+						  orl_count, stridx);
+	}
 
       last_elt = current;
     }
@@ -2683,19 +2727,28 @@ _bfd_bsd_write_armap (bfd *arch,
     }
 
   memset (&hdr, ' ', sizeof (struct ar_hdr));
-  memcpy (hdr.ar_name, RANLIBMAG, strlen (RANLIBMAG));
+  if (darwin)
+    memcpy (hdr.ar_name, "#1/12", 5);
+  else
+    memcpy (hdr.ar_name, RANLIBMAG, strlen (RANLIBMAG));
   bfd_ardata (arch)->armap_datepos = (SARMAG
 				      + offsetof (struct ar_hdr, ar_date[0]));
   _bfd_ar_spacepad (hdr.ar_date, sizeof (hdr.ar_date), "%ld",
 		    bfd_ardata (arch)->armap_timestamp);
   _bfd_ar_spacepad (hdr.ar_uid, sizeof (hdr.ar_uid), "%ld", uid);
   _bfd_ar_spacepad (hdr.ar_gid, sizeof (hdr.ar_gid), "%ld", gid);
-  if (!_bfd_ar_sizepad (hdr.ar_size, sizeof (hdr.ar_size), mapsize))
+  if (!_bfd_ar_sizepad (hdr.ar_size, sizeof (hdr.ar_size), mapsize + name_size))
     return false;
   memcpy (hdr.ar_fmag, ARFMAG, 2);
   if (bfd_write (&hdr, sizeof (struct ar_hdr), arch)
       != sizeof (struct ar_hdr))
     return false;
+  if (darwin)
+    {
+      static const char mapname[12] = "__.SYMDEF";
+      if (bfd_write (mapname, sizeof (mapname), arch) != sizeof (mapname))
+	return false;
+    }
   H_PUT_32 (arch, ranlibsize, temp);
   if (bfd_write (temp, sizeof (temp), arch) != sizeof (temp))
     return false;
@@ -2758,7 +2811,8 @@ _bfd_bsd_write_armap (bfd *arch,
      bug-compatible for sun's ar we use a null.  */
   if (padit)
     {
-      if (bfd_write ("", 1, arch) != 1)
+      static const char pad[8] = { 0 };
+      if (bfd_write (pad, padit, arch) != padit)
 	return false;
     }
 

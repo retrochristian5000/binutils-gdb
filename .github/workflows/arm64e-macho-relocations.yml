@@ -32,3 +32,7 @@ jobs:
         run: |
           python3 binutils/testsuite/binutils-all/aarch64/arm64e-macho-relocs.py \
             "$PWD/build-macho/binutils/objdump" "$PWD/build-macho/binutils/objcopy"
+      - name: Verify Darwin archive alignment and member index
+        run: |
+          python3 binutils/testsuite/binutils-all/aarch64/darwin-archive-alignment.py \
+            "$PWD/build-macho/binutils/ar" "$PWD/build-macho/binutils/ranlib"
