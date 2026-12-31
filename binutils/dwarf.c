@@ -5865,7 +5865,29 @@ display_formatted_table (unsigned char *data,
 	      READ_ULEB (content_type, format, end);
 	      READ_ULEB (form, format, end);
 	      bool do_loc = (content_type == DW_LNCT_path) != (namepass == 1);
-	      data = read_and_display_attr_value (0, form, 0, start, data, end,
+	      if (content_type == DW_LNCT_MD5 && form == DW_FORM_data16)
+		{
+		  if (end - data < 16)
+		    {
+		      warn (_("%s: Truncated MD5 digest\n"), table_name);
+		      return end;
+		    }
+		  if (!do_loc)
+		    {
+		      static const unsigned char zero_digest[16];
+		      if (memcmp (data, zero_digest, 16) == 0)
+			printf (" 0");
+		      else
+			{
+			  printf (" 0x");
+			  for (unsigned int byte = 0; byte < 16; byte++)
+			    printf ("%02x", data[byte]);
+			}
+		    }
+		  data += 16;
+		}
+	      else
+		data = read_and_display_attr_value (0, form, 0, start, data, end,
 						  0, linfo->li_address_size,
 						  linfo->li_offset_size,
 						  linfo->li_version, NULL,

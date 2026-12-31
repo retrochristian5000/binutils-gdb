@@ -4556,6 +4556,9 @@ Some machine configurations provide additional directives.
 
 @menu
 * Abort::                       @code{.abort}
+@ifset ELF
+* Addrsig::                     @code{.addrsig}, @code{.addrsig_sym @var{symbol}}
+@end ifset
 @ifset COFF
 * ABORT (COFF)::                @code{.ABORT}
 @end ifset
@@ -4776,6 +4779,18 @@ quit also.  One day @code{.abort} will not be supported.
 When producing COFF output, @command{@value{AS}} accepts this directive as a
 synonym for @samp{.abort}.
 
+@end ifset
+
+@ifset ELF
+@node Addrsig
+@section @code{.addrsig}, @code{.addrsig_sym @var{symbol}}
+@cindex @code{.addrsig} directive
+@cindex @code{.addrsig_sym} directive
+These directives are accepted for compatibility with LLVM ELF assembly.
+GAS does not emit an address-significance table, so linkers must
+conservatively consider every symbol's address significant.  The
+@code{.addrsig_sym} directive does not define or reference an otherwise
+unused symbol.
 @end ifset
 
 @node Align

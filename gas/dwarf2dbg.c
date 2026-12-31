@@ -219,6 +219,7 @@ struct file_entry
   const char *   filename;
   unsigned int   dir;
   unsigned char  md5[NUM_MD5_BYTES];
+  bool           has_md5;
 };
 
 /* Table of files used by .debug_line.  */
@@ -715,6 +716,7 @@ assign_file_to_slot (valueT i, const char *file, unsigned int dir)
   files[i].filename = file;
   files[i].dir = dir;
   memset (files[i].md5, 0, NUM_MD5_BYTES);
+  files[i].has_md5 = false;
 
   if (files_in_use < i + 1)
     files_in_use = i + 1;
@@ -847,17 +849,60 @@ purge_generated_debug (bool thelot)
     }
 }
 
+/* An MD5 digest is a sequence of bytes, not a target-endian integer.
+   LLVM writes the digest as a hexadecimal number, most significant byte
+   first.  Normalize the expression before storing or comparing it.  */
+static bool
+dwarf2_md5_bytes (const expressionS *exp, unsigned char *md5)
+{
+  memset (md5, 0, NUM_MD5_BYTES);
+  if (exp->X_op == O_big && exp->X_unsigned
+      && exp->X_add_number > 0
+      && exp->X_add_number <= NUM_MD5_BYTES * 8 / LITTLENUM_NUMBER_OF_BITS)
+    {
+      unsigned int bytes = exp->X_add_number * LITTLENUM_NUMBER_OF_BITS / 8;
+      for (unsigned int i = 0; i < bytes; i++)
+	md5[NUM_MD5_BYTES - 1 - i]
+	  = (generic_bignum[i / (LITTLENUM_NUMBER_OF_BITS / 8)]
+	     >> (8 * (i % (LITTLENUM_NUMBER_OF_BITS / 8)))) & 0xff;
+      return true;
+    }
+  if (exp->X_op == O_constant
+      && (exp->X_unsigned || exp->X_add_number >= 0)
+      && !exp->X_extrabit)
+    {
+      valueT value = exp->X_add_number;
+      for (unsigned int i = NUM_MD5_BYTES; i && value; )
+	{
+	  md5[--i] = value & 0xff;
+	  value >>= 8;
+	}
+      return !value;
+    }
+  return false;
+}
+
+static void
+set_file_md5 (struct file_entry *entry, const unsigned char *md5)
+{
+  if (md5)
+    {
+      memcpy (entry->md5, md5, NUM_MD5_BYTES);
+      entry->has_md5 = true;
+    }
+}
+
 /* Allocate slot NUM in the .debug_line file table to FILENAME.
    If DIRNAME is not NULL or there is a directory component to FILENAME
    then this will be stored in the directory table, if not already present.
-   if WITH_MD5 is TRUE then there is a md5 value in generic_bignum.
+   If MD5 is not NULL, use its normalized digest bytes.
    Returns TRUE if allocation succeeded, FALSE otherwise.  */
 
 static bool
 allocate_filename_to_slot (const char *dirname,
 			   const char *filename,
 			   valueT num,
-			   bool with_md5)
+			   const unsigned char *md5)
 {
   const char *file;
   size_t dirlen;
@@ -873,8 +918,8 @@ allocate_filename_to_slot (const char *dirname,
       if (dirs != NULL)
 	dir = dirs[files[num].dir];
 
-      if (with_md5
-	  && memcmp (generic_bignum, files[num].md5, NUM_MD5_BYTES) != 0)
+      if (md5 && files[num].has_md5
+	  && memcmp (md5, files[num].md5, NUM_MD5_BYTES) != 0)
 	goto fail;
 
       if (dirname != NULL)
@@ -900,6 +945,7 @@ allocate_filename_to_slot (const char *dirname,
 		dirs_in_use = files[num].dir + 1;
 	    }
 	    
+	  set_file_md5 (&files[num], md5);
 	  return true;
 	}
       else if (dir != NULL) 
@@ -908,7 +954,10 @@ allocate_filename_to_slot (const char *dirname,
 	  if (filename_ncmp (filename, dir, dirlen) == 0
 	      && IS_DIR_SEPARATOR (filename [dirlen])
 	      && filename_cmp (filename + dirlen + 1, files[num].filename) == 0)
-	    return true;
+	    {
+	      set_file_md5 (&files[num], md5);
+	      return true;
+	    }
 	}
       else /* dir == NULL  */
 	{
@@ -929,6 +978,7 @@ allocate_filename_to_slot (const char *dirname,
 		  if (dirs_in_use <= files[num].dir)
 		    dirs_in_use = files[num].dir + 1;
 		}
+	      set_file_md5 (&files[num], md5);
 	      return true;
 	    }
 	}
@@ -985,55 +1035,7 @@ allocate_filename_to_slot (const char *dirname,
   if (!assign_file_to_slot (num, file, d))
     return false;
 
-  if (with_md5)
-    {
-      if (target_big_endian)
-	{
-	  /* md5's are stored in litte endian format.  */
-	  unsigned int     bits_remaining = NUM_MD5_BYTES * BITS_PER_CHAR;
-	  unsigned int     byte = NUM_MD5_BYTES;
-	  unsigned int     bignum_index = 0;
-
-	  while (bits_remaining)
-	    {
-	      unsigned int bignum_bits_remaining = LITTLENUM_NUMBER_OF_BITS;
-	      valueT       bignum_value = generic_bignum [bignum_index];
-	      bignum_index ++;
-
-	      while (bignum_bits_remaining)
-		{
-		  files[i].md5[--byte] = bignum_value & 0xff;
-		  bignum_value >>= 8;
-		  bignum_bits_remaining -= 8;
-		  bits_remaining -= 8;
-		}
-	    }
-	}
-      else
-	{
-	  unsigned int     bits_remaining = NUM_MD5_BYTES * BITS_PER_CHAR;
-	  unsigned int     byte = 0;
-	  unsigned int     bignum_index = 0;
-
-	  while (bits_remaining)
-	    {
-	      unsigned int bignum_bits_remaining = LITTLENUM_NUMBER_OF_BITS;
-	      valueT       bignum_value = generic_bignum [bignum_index];
-
-	      bignum_index ++;
-
-	      while (bignum_bits_remaining)
-		{
-		  files[i].md5[byte++] = bignum_value & 0xff;
-		  bignum_value >>= 8;
-		  bignum_bits_remaining -= 8;
-		  bits_remaining -= 8;
-		}
-	    }
-	}
-    }
-  else
-    memset (files[i].md5, 0, NUM_MD5_BYTES);
+  set_file_md5 (&files[i], md5);
 
   return true;
 }
@@ -1172,6 +1174,7 @@ char *
 dwarf2_directive_filename (void)
 {
   bool with_md5 = false;
+  unsigned char md5[NUM_MD5_BYTES];
   valueT num;
   char *filename;
   const char * dirname = NULL;
@@ -1235,8 +1238,8 @@ dwarf2_directive_filename (void)
 
 	  expressionS exp;
 	  expression_and_evaluate (& exp);
-	  if (exp.X_op != O_big)
-	    as_bad (_("md5 value too small or not a constant"));
+	  if (!dwarf2_md5_bytes (&exp, md5))
+	    as_bad (_("md5 value must be a nonnegative 128-bit constant"));
 	  else
 	    with_md5 = true;
 	}
@@ -1250,7 +1253,8 @@ dwarf2_directive_filename (void)
     purge_generated_debug (false);
   debug_type = DEBUG_NONE;
 
-  if (!allocate_filename_to_slot (dirname, filename, num, with_md5))
+  if (!allocate_filename_to_slot (dirname, filename, num,
+				  with_md5 ? md5 : NULL))
     return NULL;
 
   return filename;
@@ -2167,7 +2171,7 @@ out_dir_and_file_list (segT line_seg, int sizeof_offset)
   size_t size;
   char *dir;
   char *cp;
-  unsigned int i, j;
+  unsigned int i;
   bool emit_md5 = false;
   bool emit_timestamps = true;
   bool emit_filesize = true;
@@ -2257,7 +2261,7 @@ out_dir_and_file_list (segT line_seg, int sizeof_offset)
 	}
 
       for (i = 0; i < files_in_use; ++i)
-	if (files[i].md5[0] != 0)
+	if (files[i].has_md5)
 	  break;
       if (i < files_in_use)
 	{
@@ -2320,9 +2324,8 @@ out_dir_and_file_list (segT line_seg, int sizeof_offset)
 	    {
 	      files[0].filename = files[1].filename;
 	      files[0].dir = files[1].dir;
-	      if (emit_md5)
-		for (j = 0; j < NUM_MD5_BYTES; ++j)
-		  files[0].md5[j] = files[1].md5[j];
+	      if (emit_md5 && files[1].has_md5)
+		set_file_md5 (&files[0], files[1].md5);
 	    }
 	  else
 	    files[0].filename = "";

@@ -4,6 +4,7 @@ on:
     branches: [master]
     paths:
       - 'bfd/**'
+      - 'gas/**'
       - 'include/mach-o/**'
       - 'binutils/**'
       - 'configure*'
@@ -47,5 +48,30 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Check ARM64e subtype and compatibility selection
         run: python3 bfd/test-arm64e-arch.py
+      - run: python3 gas/testsuite/gas/elf/whp-md5-bytes.py
       - name: Check independent host and build warning capabilities
         run: python3 bfd/test-warning-flags.py
+
+  llvm-elf-assembly:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [i386-elf, aarch64-elf, aarch64_be-elf]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: sudo apt-get update && sudo apt-get install -y bison flex texinfo
+      - name: Build GNU ELF assembler and object tools
+        run: |
+          mkdir build-elf
+          cd build-elf
+          ../configure --target=${{ matrix.target }} --disable-ld --disable-gdb \
+            --disable-gprof --disable-gprofng --disable-sim --disable-nls \
+            --disable-werror --disable-libctf --without-zstd --without-debuginfod
+          make -j2 MAKEINFO=true all-gas all-binutils
+      - name: Check LLVM directives and DWARF checksum bytes
+        run: |
+          python3 gas/testsuite/gas/elf/whp-llvm-assembly.py \
+            "$PWD/build-elf/gas/as-new" "$PWD/build-elf/binutils/readelf" \
+            "$PWD/build-elf/binutils/objcopy"

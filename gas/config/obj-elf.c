@@ -75,9 +75,12 @@ static void obj_elf_tls_common (int);
 static void obj_elf_lcomm (int);
 static void obj_elf_struct (int);
 static void obj_elf_attach_to_group (int);
+static void obj_elf_addrsig (int);
 
 static const pseudo_typeS elf_pseudo_table[] =
 {
+  {"addrsig", obj_elf_addrsig, 0},
+  {"addrsig_sym", obj_elf_addrsig, 1},
   {"attach_to_group", obj_elf_attach_to_group, 0},
   {"comm", obj_elf_common, 0},
   {"common", obj_elf_common, 1},
@@ -332,6 +335,28 @@ obj_elf_lcomm (int ignore ATTRIBUTE_UNUSED)
 
   if (symbolP)
     symbol_get_bfdsym (symbolP)->flags |= BSF_OBJECT;
+}
+
+/* LLVM's address-significance table permits extra identical-code folding.
+   Without the table, every symbol is conservatively address-significant.
+   Until GAS can emit final symbol indices, accept the syntax but emit no
+   table (an empty table would incorrectly mark every address insignificant).
+   In particular, do not create symbols that are only mentioned here.  */
+static void
+obj_elf_addrsig (int has_symbol)
+{
+  if (has_symbol)
+    {
+      char *name;
+      char c;
+
+      SKIP_WHITESPACE ();
+      c = get_symbol_name (&name);
+      if (!*name)
+	as_bad (_("missing symbol name in .addrsig_sym directive"));
+      restore_line_pointer (c);
+    }
+  demand_empty_rest_of_line ();
 }
 
 static symbolS *
