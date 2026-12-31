@@ -43,6 +43,14 @@ compatible (const bfd_arch_info_type * a, const bfd_arch_info_type * b)
   if ((a->mach ^ b->mach) & (bfd_mach_aarch64_ilp32 | bfd_mach_aarch64_llp64))
     return NULL;
 
+  /* ARM64e denotes a pointer-authentication ABI, not a newer core.
+     A baseline LP64 ARM64 input need not force the result down to ARM64,
+     but do not infer compatibility with R-profile or other machines.  */
+  if (a->mach == bfd_mach_aarch64_arm64e)
+    return b->mach == bfd_mach_aarch64 ? a : NULL;
+  if (b->mach == bfd_mach_aarch64_arm64e)
+    return a->mach == bfd_mach_aarch64 ? b : NULL;
+
   /* Otherwise if either a or b is the 'default' machine
      then it can be polymorphed into the other.  */
   if (a->the_default)
@@ -97,6 +105,9 @@ scan (const struct bfd_arch_info *info, const char *string)
       string = colon + 1;
     }
 
+  if (strcasecmp (string, "arm64e") == 0)
+    return info->mach == bfd_mach_aarch64_arm64e;
+
   /* Next check for a processor name instead of an Architecture name.  */
   for (i = sizeof (processors) / sizeof (processors[0]); i--;)
     {
@@ -131,9 +142,13 @@ scan (const struct bfd_arch_info *info, const char *string)
  static const bfd_arch_info_type bfd_aarch64_arch_v8_r =
   N (bfd_mach_aarch64_8R, "aarch64:armv8-r", 64, 64, false, NULL);
 
+static const bfd_arch_info_type bfd_aarch64_arch_arm64e =
+  N (bfd_mach_aarch64_arm64e, "aarch64:arm64e", 64, 64, false,
+     &bfd_aarch64_arch_v8_r);
+
 static const bfd_arch_info_type bfd_aarch64_arch_ilp32 =
   N (bfd_mach_aarch64_ilp32, "aarch64:ilp32", 32, 32, false,
-     &bfd_aarch64_arch_v8_r);
+     &bfd_aarch64_arch_arm64e);
 
 static const bfd_arch_info_type bfd_aarch64_arch_llp64 =
   N (bfd_mach_aarch64_llp64, "aarch64:llp64", 32, 64, LLP64_DEFAULT,

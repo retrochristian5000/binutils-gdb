@@ -1792,6 +1792,7 @@ enum bfd_architecture
   bfd_arch_aarch64,   /* AArch64.  */
 #define bfd_mach_aarch64 0
 #define bfd_mach_aarch64_8R    1
+#define bfd_mach_aarch64_arm64e 2
 #define bfd_mach_aarch64_ilp32 32
 #define bfd_mach_aarch64_llp64 64
   bfd_arch_visium,    /* Visium.  */
@@ -6274,6 +6275,12 @@ enum bfd_reloc_code_real
 
   /* Address of a GOT entry.  */
   BFD_RELOC_MACH_O_ARM64_POINTER_TO_GOT,
+
+  /* PC-relative page of a Mach-O ARM64 thread-local variable pointer slot.  */
+  BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGE21,
+
+  /* Offset within the page of a Mach-O ARM64 thread-local variable pointer slot.  */
+  BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGEOFF12,
 
   /* Mach-O ARM64 authenticated pointer with signing metadata in the section.  */
   BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER,

@@ -1212,7 +1212,9 @@ bfd_mach_o_convert_architecture (bfd_mach_o_cpu_type mtype,
       break;
     case BFD_MACH_O_CPU_TYPE_ARM64:
       *type = bfd_arch_aarch64;
-      *subtype = bfd_mach_aarch64;
+      *subtype = ((msubtype & ~BFD_MACH_O_CPU_SUBTYPE_MASK)
+		  == BFD_MACH_O_CPU_SUBTYPE_ARM64E
+		  ? bfd_mach_aarch64_arm64e : bfd_mach_aarch64);
       break;
     default:
       *type = bfd_arch_unknown;
@@ -5248,7 +5250,19 @@ bfd_mach_o_set_arch_mach (bfd *abfd,
       && bed->arch != bfd_arch_unknown)
     return false;
 
-  return bfd_default_set_arch_mach (abfd, arch, machine);
+  if (!bfd_default_set_arch_mach (abfd, arch, machine))
+    return false;
+
+  if (bfd_write_p (abfd) && bfd_mach_o_get_data (abfd) != NULL
+      && arch == bfd_arch_aarch64 && machine == bfd_mach_aarch64_arm64e)
+    {
+      bfd_mach_o_header *header = &bfd_mach_o_get_data (abfd)->header;
+      if (header->cputype == BFD_MACH_O_CPU_TYPE_ARM64
+	  && (header->cpusubtype & ~BFD_MACH_O_CPU_SUBTYPE_MASK)
+	     != BFD_MACH_O_CPU_SUBTYPE_ARM64E)
+	header->cpusubtype = BFD_MACH_O_CPU_SUBTYPE_ARM64E;
+    }
+  return true;
 }
 
 static bool
@@ -5803,8 +5817,9 @@ bfd_mach_o_fat_extract (bfd *abfd,
       if (bfd_mach_o_fat_member_init (res, cpu_type, cpu_subtype, e)
 	  && bfd_check_format (res, format))
 	{
-	  BFD_ASSERT (bfd_get_arch_info (res) == arch);
-	  return res;
+	  if (bfd_get_arch_info (res) == arch)
+	    return res;
+	  bfd_set_error (bfd_error_wrong_format);
 	}
       bfd_close (res);
       return NULL;

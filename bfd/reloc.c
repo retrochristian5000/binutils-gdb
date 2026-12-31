@@ -6179,6 +6179,14 @@ ENUM
 ENUMDOC
   Address of a GOT entry.
 ENUM
+  BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGE21
+ENUMDOC
+  PC-relative page of a Mach-O ARM64 thread-local variable pointer slot.
+ENUM
+  BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGEOFF12
+ENUMDOC
+  Offset within the page of a Mach-O ARM64 thread-local variable pointer slot.
+ENUM
   BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER
 ENUMDOC
   Mach-O ARM64 authenticated pointer with signing metadata in the section.

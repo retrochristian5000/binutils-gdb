@@ -89,6 +89,20 @@ arm64_auth_reloc (bfd *abfd ATTRIBUTE_UNUSED, arelent *rel ATTRIBUTE_UNUSED,
   return bfd_reloc_notsupported;
 }
 
+/* TLVP references require a real thread-local descriptor slot from the
+   Mach-O linker.  Preserve their distinct types and never apply generic
+   arithmetic to the instruction.  */
+static bfd_reloc_status_type
+arm64_tlvp_reloc (bfd *abfd ATTRIBUTE_UNUSED, arelent *rel ATTRIBUTE_UNUSED,
+		  asymbol *sym ATTRIBUTE_UNUSED, void *data ATTRIBUTE_UNUSED,
+		  asection *sec ATTRIBUTE_UNUSED, bfd *out ATTRIBUTE_UNUSED,
+		  char **message)
+{
+  if (message != NULL)
+    *message = _("Mach-O TLVP relocation requires a Mach-O TLS linker");
+  return bfd_reloc_notsupported;
+}
+
 static reloc_howto_type arm64_howto_table[]=
 {
   /* 0 */
@@ -164,6 +178,15 @@ static reloc_howto_type arm64_howto_table[]=
 	 false, 0, complain_overflow_dont,
 	 arm64_auth_reloc, "AUTHENTICATED_POINTER",
 	 false, 0, 0, false),
+  /* 17 and 18: do not alias TLVP to normal page or GOT relocations.  */
+  HOWTO (BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGE21, 12, 4, 21,
+	 true, 0, complain_overflow_signed,
+	 arm64_tlvp_reloc, "TLVP_LOAD_PAGE21",
+	 false, 0, 0, true),
+  HOWTO (BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGEOFF12, 0, 4, 12,
+	 false, 0, complain_overflow_unsigned,
+	 arm64_tlvp_reloc, "TLVP_LOAD_PAGEOFF12",
+	 false, 0, 0, false),
 };
 
 static bool
@@ -201,7 +224,21 @@ bfd_mach_o_arm64_canonicalize_one_reloc (bfd *       abfd,
     }
 
   if (reloc.r_type == BFD_MACH_O_ARM64_RELOC_AUTHENTICATED_POINTER
-      && (reloc.r_length != 3 || reloc.r_pcrel || !reloc.r_extern
+      && ((bfd_mach_o_get_data (abfd)->header.cpusubtype
+	   & ~BFD_MACH_O_CPU_SUBTYPE_MASK) != BFD_MACH_O_CPU_SUBTYPE_ARM64E
+	  || reloc.r_length != 3 || reloc.r_pcrel || !reloc.r_extern
+	  || bfd_mach_o_get_data (abfd)->symtab == NULL
+	  || reloc.r_value >= bfd_mach_o_get_data (abfd)->symtab->nsyms))
+    {
+      bfd_set_error (bfd_error_bad_value);
+      return false;
+    }
+
+  if ((reloc.r_type == BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGE21
+       || reloc.r_type == BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGEOFF12)
+      && (reloc.r_length != 2 || !reloc.r_extern
+	  || reloc.r_pcrel
+	     != (reloc.r_type == BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGE21)
 	  || bfd_mach_o_get_data (abfd)->symtab == NULL
 	  || reloc.r_value >= bfd_mach_o_get_data (abfd)->symtab->nsyms))
     {
@@ -299,6 +336,12 @@ bfd_mach_o_arm64_canonicalize_one_reloc (bfd *       abfd,
 	  return true;
 	}
       break;
+    case BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGE21:
+      res->howto = &arm64_howto_table[17];
+      return true;
+    case BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGEOFF12:
+      res->howto = &arm64_howto_table[18];
+      return true;
     case BFD_MACH_O_ARM64_RELOC_AUTHENTICATED_POINTER:
       res->howto = &arm64_howto_table[16];
       return true;
@@ -378,6 +421,17 @@ bfd_mach_o_arm64_swap_reloc_out (arelent *rel, bfd_mach_o_reloc_info *info)
       info->r_extern = 0;
       info->r_value = rel->addend & 0xffffff;
       return true;
+    case BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGE21:
+    case BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGEOFF12:
+      if (sym->flags & BSF_SECTION_SYM || rel->addend != 0)
+	goto bad;
+      info->r_pcrel
+	= rel->howto->type == BFD_RELOC_MACH_O_ARM64_TLVP_LOAD_PAGE21;
+      info->r_type = (info->r_pcrel
+		      ? BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGE21
+		      : BFD_MACH_O_ARM64_RELOC_TLVP_LOAD_PAGEOFF12);
+      info->r_length = 2;
+      break;
     case BFD_RELOC_MACH_O_ARM64_AUTHENTICATED_POINTER:
       if (sym->flags & BSF_SECTION_SYM || rel->addend != 0)
 	goto bad;

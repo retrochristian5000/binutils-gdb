@@ -535,6 +535,7 @@ DESCRIPTION
 .  bfd_arch_aarch64,   {* AArch64.  *}
 .#define bfd_mach_aarch64 0
 .#define bfd_mach_aarch64_8R	1
+.#define bfd_mach_aarch64_arm64e	2
 .#define bfd_mach_aarch64_ilp32	32
 .#define bfd_mach_aarch64_llp64 64
 .  bfd_arch_visium,    {* Visium.  *}
