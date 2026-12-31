@@ -688,6 +688,7 @@ LEX
 YFLAGS
 YACC
 WARN_WRITE_STRINGS
+NO_WERROR_FOR_BUILD
 NO_WERROR
 WARN_CFLAGS_FOR_BUILD
 WARN_CFLAGS
@@ -12688,105 +12689,13 @@ fi
 
 
 # Set the 'development' global.
-. $srcdir/../bfd/development.sh
+. "$srcdir/../bfd/development.sh"
 
-# Set acp_cpp_for_build variable
-ac_cpp_for_build="$CC_FOR_BUILD -E $CPPFLAGS_FOR_BUILD"
-
-# Default set of GCC warnings to enable.
-GCC_WARN_CFLAGS="-W -Wall -Wstrict-prototypes -Wmissing-prototypes"
-GCC_WARN_CFLAGS_FOR_BUILD="-W -Wall -Wstrict-prototypes -Wmissing-prototypes"
-
-# Add -Wshadow if the compiler is a sufficiently recent version of GCC.
-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__GNUC__
-_ACEOF
-if (eval "$ac_cpp conftest.$ac_ext") 2>&5 |
-  $EGREP "(^[0-3]$|^__GNUC__$)" >/dev/null 2>&1; then :
-
-else
-  GCC_WARN_CFLAGS="$GCC_WARN_CFLAGS -Wshadow"
-fi
-rm -f conftest*
-
-
-# Add -Wstack-usage if the compiler is a sufficiently recent version of GCC.
-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__GNUC__
-_ACEOF
-if (eval "$ac_cpp conftest.$ac_ext") 2>&5 |
-  $EGREP "(^[0-4]$|^__GNUC__$)" >/dev/null 2>&1; then :
-
-else
-  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__clang__
-_ACEOF
-if (eval "$ac_cpp conftest.$ac_ext") 2>&5 |
-  $EGREP "^__clang__$" >/dev/null 2>&1; then :
-  GCC_WARN_CFLAGS="$GCC_WARN_CFLAGS -Wstack-usage=262144"
-fi
-rm -f conftest*
-
-fi
-rm -f conftest*
-
-
-# Set WARN_WRITE_STRINGS if the compiler supports -Wwrite-strings.
-WARN_WRITE_STRINGS=""
-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__GNUC__
-_ACEOF
-if (eval "$ac_cpp conftest.$ac_ext") 2>&5 |
-  $EGREP "(^[0-3]$|^__GNUC__$)" >/dev/null 2>&1; then :
-
-else
-  WARN_WRITE_STRINGS="-Wwrite-strings"
-fi
-rm -f conftest*
-
-
-# Verify CC_FOR_BUILD to be compatible with warning flags
-
-# Add -Wshadow if the compiler is a sufficiently recent version of GCC.
-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__GNUC__
-_ACEOF
-if (eval "$ac_cpp_for_build conftest.$ac_ext") 2>&5 |
-  $EGREP "(^[0-3]$|^__GNUC__$)" >/dev/null 2>&1; then :
-
-else
-  GCC_WARN_CFLAGS_FOR_BUILD="$GCC_WARN_CFLAGS_FOR_BUILD -Wshadow"
-fi
-rm -f conftest*
-
-
-# Add -Wstack-usage if the compiler is a sufficiently recent version of GCC.
-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__GNUC__
-_ACEOF
-if (eval "$ac_cpp_for_build conftest.$ac_ext") 2>&5 |
-  $EGREP "(^[0-4]$|^__GNUC__$)" >/dev/null 2>&1; then :
-
-else
-  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-__clang__
-_ACEOF
-if (eval "$ac_cpp_for_build conftest.$ac_ext") 2>&5 |
-  $EGREP "^__clang__$" >/dev/null 2>&1; then :
-  GCC_WARN_CFLAGS_FOR_BUILD="$GCC_WARN_CFLAGS_FOR_BUILD -Wstack-usage=262144"
-fi
-rm -f conftest*
-
-fi
-rm -f conftest*
-
+printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking warning flags supported by the host and build compilers" >&5
+printf "%s" "checking warning flags supported by the host and build compilers... " >&6
+. "$srcdir/../bfd/warning-flags.sh"
+printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: host: $GCC_WARN_CFLAGS; build: $GCC_WARN_CFLAGS_FOR_BUILD" >&5
+printf "%s\n" "host: $GCC_WARN_CFLAGS; build: $GCC_WARN_CFLAGS_FOR_BUILD" >&6
 
 # Check whether --enable-werror was given.
 if test "${enable_werror+set}" = set; then :
@@ -12803,6 +12712,13 @@ case "${host}" in
   *-*-mingw32*)
     if test "${GCC}" = yes -a -z "${ERROR_ON_WARNING}" ; then
       GCC_WARN_CFLAGS="$GCC_WARN_CFLAGS -Wno-format"
+    fi
+    ;;
+  *) ;;
+esac
+case "${build}" in
+  *-*-mingw32*)
+    if test "$bfd_build_werror" = yes -a -z "${ERROR_ON_WARNING}"; then
       GCC_WARN_CFLAGS_FOR_BUILD="$GCC_WARN_CFLAGS_FOR_BUILD -Wno-format"
     fi
     ;;
@@ -12815,14 +12731,28 @@ if test "${GCC}" = yes -a -z "${ERROR_ON_WARNING}" -a "$development" = true ; th
 fi
 
 NO_WERROR=
+NO_WERROR_FOR_BUILD=
 if test "${ERROR_ON_WARNING}" = yes ; then
-    GCC_WARN_CFLAGS="$GCC_WARN_CFLAGS -Werror"
-    GCC_WARN_CFLAGS_FOR_BUILD="$GCC_WARN_CFLAGS_FOR_BUILD -Werror"
-    NO_WERROR="-Wno-error"
+    case "${enable_werror-}" in
+      yes | y)
+        if test "$bfd_host_werror" != yes || test "$bfd_build_werror" != yes; then
+          as_fn_error $? "the selected host or build compiler cannot use -Werror" "$LINENO" 5
+        fi ;;
+    esac
+    if test "$bfd_host_werror" = yes; then
+      GCC_WARN_CFLAGS="$GCC_WARN_CFLAGS -Werror"
+      NO_WERROR="-Wno-error"
+    fi
+    if test "$bfd_build_werror" = yes; then
+      GCC_WARN_CFLAGS_FOR_BUILD="$GCC_WARN_CFLAGS_FOR_BUILD -Werror"
+      NO_WERROR_FOR_BUILD="-Wno-error"
+    fi
 fi
 
 if test "${GCC}" = yes ; then
   WARN_CFLAGS="${GCC_WARN_CFLAGS}"
+fi
+if test "$bfd_build_werror" = yes; then
   WARN_CFLAGS_FOR_BUILD="${GCC_WARN_CFLAGS_FOR_BUILD}"
 fi
 
@@ -12831,10 +12761,12 @@ if test "${enable_build_warnings+set}" = set; then :
   enableval=$enable_build_warnings; case "${enableval}" in
   yes)	WARN_CFLAGS="${GCC_WARN_CFLAGS}"
         WARN_CFLAGS_FOR_BUILD="${GCC_WARN_CFLAGS_FOR_BUILD}";;
-  no)	if test "${GCC}" = yes ; then
-	  WARN_CFLAGS="-w"
-      WARN_CFLAGS_FOR_BUILD="-w"
-	fi;;
+  no)     if test "${GCC}" = yes ; then
+          WARN_CFLAGS="-w"
+        fi
+        if test "$bfd_build_werror" = yes; then
+          WARN_CFLAGS_FOR_BUILD="-w"
+        fi;;
   ,*)   t=`echo "${enableval}" | sed -e "s/,/ /g"`
         WARN_CFLAGS="${GCC_WARN_CFLAGS} ${t}"
         WARN_CFLAGS_FOR_BUILD="${GCC_WARN_CFLAGS_FOR_BUILD} ${t}";;

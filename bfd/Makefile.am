@@ -657,12 +657,15 @@ OPTIONAL_BACKENDS_CFILES = \
 	rs6000-core.c \
 	trad-core.c
 
+EXTRA_DIST = warning-flags.sh test-warning-flags.py
+
 # Reconfigure if config.bfd or configure.host changes.
 # development.sh is used to determine -Werror default.
 CONFIG_STATUS_DEPENDENCIES = \
 	$(srcdir)/config.bfd \
 	$(srcdir)/configure.host \
-	$(srcdir)/development.sh
+	$(srcdir)/development.sh \
+	$(srcdir)/warning-flags.sh
 
 # These are defined by configure:
 WORDSIZE = @wordsize@

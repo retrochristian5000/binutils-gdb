@@ -7,6 +7,7 @@ on:
       - 'include/mach-o/**'
       - 'binutils/**'
       - 'configure*'
+      - 'opcodes/**'
       - '.github/workflows/arm64e-macho-relocations.yml'
   workflow_dispatch:
 permissions:
@@ -36,3 +37,13 @@ jobs:
         run: |
           python3 binutils/testsuite/binutils-all/aarch64/darwin-archive-alignment.py \
             "$PWD/build-macho/binutils/ar" "$PWD/build-macho/binutils/ranlib"
+  warning-probes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check independent host and build warning capabilities
+        run: python3 bfd/test-warning-flags.py
