@@ -2302,6 +2302,32 @@ _bfd_noarchive_truncate_arname (bfd *abfd ATTRIBUTE_UNUSED,
 {
 }
 
+/* An unrecognized member is normally just data.  Silently skipping LLVM
+   bitcode, however, would replace a Darwin index with an incomplete one.
+   Check only after BFD and its plugins have had a chance to claim it.  */
+static bool
+darwin_unknown_member_ok (bfd *member)
+{
+  bfd_byte magic[4];
+
+  if (arelt_size (member) < sizeof (magic))
+    return true;
+  if (bfd_seek (member, 0, SEEK_SET) != 0
+      || bfd_read (magic, sizeof (magic), member) != sizeof (magic))
+    return false;
+  /* Raw bitcode or the Darwin bitcode wrapper.  */
+  if (memcmp (magic, "BC\xc0\xde", 4) == 0
+      || bfd_getl32 (magic) == 0x0b17c0de)
+    {
+      _bfd_error_handler
+	(_("%pB: cannot index LLVM bitcode without a compatible plugin"),
+	 member);
+      bfd_set_error (bfd_error_wrong_object_format);
+      return false;
+    }
+  return true;
+}
+
 /* The BFD is open for write and has its format set to bfd_archive.  */
 
 bool
@@ -2352,8 +2378,11 @@ _bfd_write_archive_contents (bfd *arch)
 
       if (makemap && ! hasobjects)
 	{			/* Don't bother if we won't make a map!  */
-	  if ((bfd_check_format (current, bfd_object)))
+	  if (bfd_check_format (current, bfd_object))
 	    hasobjects = true;
+	  else if (bfd_get_flavour (arch) == bfd_target_mach_o_flavour
+		   && !darwin_unknown_member_ok (current))
+	    goto input_err;
 	}
     }
 
@@ -2530,8 +2559,17 @@ _bfd_compute_and_push_armap
        current != NULL;
        current = current->archive_next)
     {
-      if (bfd_check_format (current, bfd_object)
-	  && (bfd_get_file_flags (current) & HAS_SYMS) != 0)
+      if (!bfd_check_format (current, bfd_object))
+	{
+	  /* The initial scan stops at the first object.  Check later
+	     members too when writing a mixed Darwin archive.  */
+	  if (push_armap == _bfd_write_armap
+	      && bfd_get_flavour (arch) == bfd_target_mach_o_flavour
+	      && !darwin_unknown_member_ok (current))
+	    goto error_return;
+	  continue;
+	}
+      if ((bfd_get_file_flags (current) & HAS_SYMS) != 0)
 	{
 	  long storage;
 	  long symcount;

@@ -90,6 +90,25 @@ def check_unindexed_members(ar, ranlib, root, objects):
         assert archive.read_bytes() == original
 
 
+def check_unclaimed_bitcode(ar, ranlib, root):
+    # Header-only fixtures cannot supply symbols through an LLVM plugin.
+    raw = b'BC\xc0\xde'
+    wrapped = struct.pack('<5I', 0x0b17c0de, 0, 20, len(raw), 0xffffffff) + raw
+    member = root / 'unclaimed.o'
+    for kind, data in (('raw', raw), ('wrapped', wrapped)):
+        member.write_bytes(data)
+        for group, files in (('only', [member]), ('last', [root / 'a.o', member]),
+                             ('first', [member, root / 'a.o'])):
+            archive = root / f'{kind}-{group}.a'
+            subprocess.run([ar, 'rcSD', archive, *files], check=True)
+            original = archive.read_bytes()
+            for command in ([ranlib, '-D', archive], [ar, 'sD', archive]):
+                result = subprocess.run(command, capture_output=True,
+                                        env=dict(os.environ, LC_ALL='C'))
+                assert result.returncode > 0 and b'LLVM bitcode' in result.stderr
+                assert archive.read_bytes() == original
+
+
 def check_wide_maps(ar, ranlib, archive, objects):
     """Replace the 32-bit map with an independent Darwin ranlib_64 fixture."""
     original = archive.read_bytes()
@@ -195,6 +214,7 @@ def main():
         verify(archive, objects)
         original = archive.read_bytes()
         check_unindexed_members(ar, ranlib, root, objects)
+        check_unclaimed_bitcode(ar, ranlib, root)
         check_wide_maps(ar, ranlib, archive, objects)
         check_map_names(ar, ranlib, root, archive, objects)
         subprocess.run([ranlib, '-D', str(archive)], check=True)
