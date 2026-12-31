@@ -391,6 +391,18 @@ struct mach_o_fat_arch_external
   unsigned char align[4];	/* Power of 2.  */
 };
 
+/* The FAT_MAGIC_64 container uses 64-bit member offsets and sizes,
+   independently of the Mach-O word size of each member.  */
+struct mach_o_fat_arch_64_external
+{
+  unsigned char cputype[4];
+  unsigned char cpusubtype[4];
+  unsigned char offset[8];
+  unsigned char size[8];
+  unsigned char align[4];
+  unsigned char reserved[4];
+};
+
 struct mach_o_dyld_cache_header_external
 {
   unsigned char magic[16];

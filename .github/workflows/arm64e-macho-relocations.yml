@@ -48,6 +48,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Check ARM64e subtype and compatibility selection
         run: python3 bfd/test-arm64e-arch.py
+      - run: python3 bfd/test-macho-fat.py
       - run: python3 gas/testsuite/gas/elf/whp-md5-bytes.py
       - name: Check independent host and build warning capabilities
         run: python3 bfd/test-warning-flags.py

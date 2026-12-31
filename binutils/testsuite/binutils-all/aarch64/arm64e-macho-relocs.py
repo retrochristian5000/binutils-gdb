@@ -110,18 +110,44 @@ def main():
                 thin = root / f'thin-{index}.o'
                 fixture(thin, subtype=subtype, flags=0x8D)
                 blobs.append(thin.read_bytes())
-            slots = [4096, 8192]
-            header = struct.pack('>2I', 0xCAFEBABE, 2)
-            for subtype, slot, blob in zip(order, slots, blobs):
-                header += struct.pack('>5I', 0x0100000C, subtype, slot, len(blob), 12)
-            payload = bytearray(header)
-            for slot, blob in zip(slots, blobs):
-                payload.extend(bytes(slot - len(payload)) + blob)
-            fat.write_bytes(payload)
+            for magic, slots in ((0xCAFEBABE, (4096, 8192)),
+                                 (0xCAFEBABF, (4096, 8192)),
+                                 (0xCAFEBABF, (4096, 2**32 + 8192))):
+                header = struct.pack('>2I', magic, 2)
+                for subtype, slot, blob in zip(order, slots, blobs):
+                    if magic == 0xCAFEBABF:
+                        header += struct.pack('>IIQQII', 0x0100000C, subtype,
+                                              slot, len(blob), 12, 0)
+                    else:
+                        header += struct.pack('>5I', 0x0100000C, subtype,
+                                              slot, len(blob), 12)
+                # A sparse file proves the >4 GiB seek without allocating
+                # or reading gigabytes of padding.
+                with fat.open('wb') as stream:
+                    stream.write(header)
+                    for slot, blob in zip(slots, blobs):
+                        stream.seek(slot)
+                        stream.write(blob)
+                result = run(objdump, '-f', str(fat))
+                assert result.returncode == 0, result.stderr
+                assert 'architecture: aarch64:arm64e' in result.stdout, result.stdout
+                assert 'architecture: aarch64,' in result.stdout, result.stdout
+                result = run(objdump, '-r', str(fat))
+                assert result.returncode == 0, result.stderr
+                assert result.stdout.count('TLVP_LOAD_PAGE21') == 2, result.stdout
+            fat.unlink()
+        # Invalid wide offsets must not wrap to the low 32 bits or permit
+        # sections outside the actual member/file.
+        for entry in ((2**63, 512, 12), (4096, 2**63, 12),
+                      (2**32 + 4096, 512, 12), (4097, 512, 12),
+                      (4096, 512, 64)):
+            offset, size, align = entry
+            header = struct.pack('>2I', 0xCAFEBABF, 1)
+            header += struct.pack('>IIQQII', 0x0100000C, 0x81000002,
+                                  offset, size, align, 0)
+            fat.write_bytes(header + bytes(4096-len(header)) + blobs[0])
             result = run(objdump, '-f', str(fat))
-            assert result.returncode == 0, result.stderr
-            assert 'architecture: aarch64:arm64e' in result.stdout, result.stdout
-            assert 'architecture: aarch64,' in result.stdout, result.stdout
+            assert result.returncode != 0, (entry, result.stdout, result.stderr)
         for addend in (0, 1, 0x7fffff, 0x800000, 0xffffff):
             source = root / f'addend-{addend}.o'
             copied = root / f'addend-{addend}-copy.o'

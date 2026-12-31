@@ -5538,8 +5538,8 @@ typedef struct mach_o_fat_archentry
 {
   unsigned long cputype;
   unsigned long cpusubtype;
-  unsigned long offset;
-  unsigned long size;
+  ufile_ptr offset;
+  ufile_ptr size;
   unsigned long align;
 } mach_o_fat_archentry;
 
@@ -5572,8 +5572,12 @@ bfd_mach_o_fat_archive_p (bfd *abfd)
   mach_o_fat_data_struct *adata = NULL;
   struct mach_o_fat_header_external hdr;
   unsigned long i;
-  size_t amt;
+  size_t amt, entry_size;
   ufile_ptr filesize;
+  /* bfd_seek takes a signed file_ptr even though the on-disk fields
+     are unsigned.  Reject unrepresentable ranges before narrowing.  */
+  const uint64_t max_offset = (ufile_ptr) -1 >> 1;
+  bool wide;
 
   if (bfd_seek (abfd, 0, SEEK_SET) != 0
       || bfd_read (&hdr, sizeof (hdr), abfd) != sizeof (hdr))
@@ -5589,8 +5593,11 @@ bfd_mach_o_fat_archive_p (bfd *abfd)
 
   adata->magic = bfd_getb32 (hdr.magic);
   adata->nfat_arch = bfd_getb32 (hdr.nfat_arch);
-  if (adata->magic != 0xcafebabe)
+  if (adata->magic != 0xcafebabe && adata->magic != 0xcafebabf)
     goto wrong;
+  wide = adata->magic == 0xcafebabf;
+  entry_size = wide ? sizeof (struct mach_o_fat_arch_64_external)
+		    : sizeof (struct mach_o_fat_arch_external);
   /* Avoid matching Java bytecode files, which have the same magic number.
      In the Java bytecode file format this field contains the JVM version,
      which starts at 43.0.  */
@@ -5610,32 +5617,52 @@ bfd_mach_o_fat_archive_p (bfd *abfd)
   filesize = bfd_get_file_size (abfd);
   for (i = 0; i < adata->nfat_arch; i++)
     {
-      struct mach_o_fat_arch_external arch;
-      if (bfd_read (&arch, sizeof (arch), abfd) != sizeof (arch))
-	goto error;
-      adata->archentries[i].cputype = bfd_getb32 (arch.cputype);
-      adata->archentries[i].cpusubtype = bfd_getb32 (arch.cpusubtype);
-      adata->archentries[i].offset = bfd_getb32 (arch.offset);
-      adata->archentries[i].size = bfd_getb32 (arch.size);
-      adata->archentries[i].align = bfd_getb32 (arch.align);
-      if ((filesize != 0
-	   && (adata->archentries[i].offset > filesize
-	       || (adata->archentries[i].size
-		   > filesize - adata->archentries[i].offset)))
-	  || (adata->archentries[i].offset
-	      < sizeof (hdr) + adata->nfat_arch * sizeof (arch))
-	  || overlap_previous (adata->archentries, i))
+      mach_o_fat_archentry *entry = &adata->archentries[i];
+      uint64_t offset, size;
+
+      if (wide)
 	{
-	  bfd_release (abfd, adata);
-	  bfd_set_error (bfd_error_malformed_archive);
-	  return NULL;
+	  struct mach_o_fat_arch_64_external arch;
+	  if (bfd_read (&arch, sizeof (arch), abfd) != sizeof (arch))
+	    goto error;
+	  entry->cputype = bfd_getb32 (arch.cputype);
+	  entry->cpusubtype = bfd_getb32 (arch.cpusubtype);
+	  offset = bfd_getb64 (arch.offset);
+	  size = bfd_getb64 (arch.size);
+	  entry->align = bfd_getb32 (arch.align);
 	}
+      else
+	{
+	  struct mach_o_fat_arch_external arch;
+	  if (bfd_read (&arch, sizeof (arch), abfd) != sizeof (arch))
+	    goto error;
+	  entry->cputype = bfd_getb32 (arch.cputype);
+	  entry->cpusubtype = bfd_getb32 (arch.cpusubtype);
+	  offset = bfd_getb32 (arch.offset);
+	  size = bfd_getb32 (arch.size);
+	  entry->align = bfd_getb32 (arch.align);
+	}
+
+      if (offset > max_offset || size > max_offset - offset
+	  || (filesize != 0 && (offset > filesize || size > filesize - offset))
+	  || offset < sizeof (hdr) + adata->nfat_arch * entry_size
+	  || entry->align >= 64
+	  || (offset & ((UINT64_C (1) << entry->align) - 1)) != 0)
+	goto malformed;
+
+      entry->offset = offset;
+      entry->size = size;
+      if (overlap_previous (adata->archentries, i))
+	goto malformed;
     }
 
   abfd->tdata.mach_o_fat_data = adata;
 
   return _bfd_no_cleanup;
 
+ malformed:
+  bfd_set_error (bfd_error_malformed_archive);
+  goto error;
  wrong:
   bfd_set_error (bfd_error_wrong_format);
  error:
