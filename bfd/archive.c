@@ -1061,28 +1061,19 @@ _bfd_make_armap (bfd *arch, bfd *first_one)
   return _bfd_compute_and_push_armap (arch, 0, true, _bfd_load_armap);
 }
 
-/* Some constants for a 32 bit BSD archive structure.  We do not
-   support 64 bit archives presently; so far as I know, none actually
-   exist.  Supporting them would require changing these constants, and
-   changing some H_GET_32 to H_GET_64.  */
-
-/* The size of an external symdef structure.  */
-#define BSD_SYMDEF_SIZE 8
-
-/* The offset from the start of a symdef structure to the file offset.  */
-#define BSD_SYMDEF_OFFSET_SIZE 4
-
-/* The size of the symdef count.  */
-#define BSD_SYMDEF_COUNT_SIZE 4
-
-/* The size of the string count.  */
-#define BSD_STRING_COUNT_SIZE 4
+/* Darwin __.SYMDEF_64 widens both byte counts and both fields of each
+   ranlib entry.  The width is independent of the member architecture.  */
+static uint64_t
+bsd_map_get (bfd *abfd, const bfd_byte *p, unsigned int width)
+{
+  return width == 8 ? H_GET_64 (abfd, p) : H_GET_32 (abfd, p);
+}
 
 /* Read a BSD-style archive symbol table.  Returns FALSE on error,
    TRUE otherwise.  */
 
 static bool
-do_slurp_bsd_armap (bfd *abfd)
+do_slurp_bsd_armap (bfd *abfd, unsigned int width)
 {
   struct areltdata *mapdata;
   size_t counter;
@@ -1090,7 +1081,10 @@ do_slurp_bsd_armap (bfd *abfd)
   struct artdata *ardata = bfd_ardata (abfd);
   char *stringbase;
   bfd_size_type parsed_size;
-  size_t amt, string_size;
+  size_t amt;
+  uint64_t entries_size, string_size;
+  ufile_ptr filesize;
+  unsigned int entry_size = 2 * width;
   carsym *set;
   file_ptr map_header = bfd_tell (abfd);
   struct ar_hdr *hdr;
@@ -1124,7 +1118,7 @@ do_slurp_bsd_armap (bfd *abfd)
   ardata->armap_datepos = map_header + offsetof (struct ar_hdr, ar_date);
   /* PR 17512: file: 883ff754.  */
   /* PR 17512: file: 0458885f.  */
-  if (parsed_size < BSD_SYMDEF_COUNT_SIZE + BSD_STRING_COUNT_SIZE)
+  if (parsed_size < 2 * width || parsed_size > SIZE_MAX)
     {
       bfd_set_error (bfd_error_malformed_archive);
       return false;
@@ -1134,26 +1128,25 @@ do_slurp_bsd_armap (bfd *abfd)
   if (raw_armap == NULL)
     return false;
 
-  parsed_size -= BSD_SYMDEF_COUNT_SIZE + BSD_STRING_COUNT_SIZE;
-  amt = H_GET_32 (abfd, raw_armap);
-  if (amt > parsed_size
-      || amt % BSD_SYMDEF_SIZE != 0)
+  parsed_size -= 2 * width;
+  entries_size = bsd_map_get (abfd, raw_armap, width);
+  if (entries_size > parsed_size || entries_size % entry_size != 0)
     {
       /* Probably we're using the wrong byte ordering.  */
       bfd_set_error (bfd_error_wrong_format);
       goto release_armap;
     }
 
-  rbase = raw_armap + BSD_SYMDEF_COUNT_SIZE;
-  string_size = H_GET_32 (abfd, rbase + amt);
-  if (string_size > parsed_size - amt)
+  rbase = raw_armap + width;
+  string_size = bsd_map_get (abfd, rbase + entries_size, width);
+  if (string_size > parsed_size - entries_size)
     {
       bfd_set_error (bfd_error_malformed_archive);
       goto release_armap;
     }
-  stringbase = (char *) rbase + amt + BSD_STRING_COUNT_SIZE;
+  stringbase = (char *) rbase + entries_size + width;
 
-  ardata->symdef_count = amt / BSD_SYMDEF_SIZE;
+  ardata->symdef_count = entries_size / entry_size;
   if (_bfd_mul_overflow (ardata->symdef_count, sizeof (carsym), &amt))
     {
       bfd_set_error (bfd_error_no_memory);
@@ -1163,19 +1156,24 @@ do_slurp_bsd_armap (bfd *abfd)
   if (!ardata->symdefs)
     goto release_armap;
 
+  filesize = bfd_get_file_size (abfd);
   for (counter = 0, set = ardata->symdefs;
        counter < ardata->symdef_count;
-       counter++, set++, rbase += BSD_SYMDEF_SIZE)
+       counter++, set++, rbase += entry_size)
     {
-      unsigned nameoff = H_GET_32 (abfd, rbase);
-      if (nameoff >= string_size
+      uint64_t nameoff = bsd_map_get (abfd, rbase, width);
+      uint64_t offset = bsd_map_get (abfd, rbase + width, width);
+
+      if (offset > INT64_MAX
+	  || (filesize != 0 && offset >= filesize)
+	  || nameoff >= string_size
 	  || memchr (stringbase + nameoff, 0, string_size - nameoff) == NULL)
 	{
 	  bfd_set_error (bfd_error_malformed_archive);
 	  goto release_armap;
 	}
       set->name = stringbase + nameoff;
-      set->u.file_offset = H_GET_32 (abfd, rbase + BSD_SYMDEF_OFFSET_SIZE);
+      set->u.file_offset = offset;
     }
 
   ardata->first_file.file_offset = bfd_tell (abfd);
@@ -1334,9 +1332,12 @@ bfd_slurp_armap (bfd *abfd)
     return false;
 
   if (memcmp (nextname, "__.SYMDEF       ", 16) == 0
+      || memcmp (nextname, "__.SYMDEF SORTED", 16) == 0
       /* Old Linux archives.  */
       || memcmp (nextname, "__.SYMDEF/      ", 16) == 0)
-    return do_slurp_bsd_armap (abfd);
+    return do_slurp_bsd_armap (abfd, 4);
+  else if (memcmp (nextname, "__.SYMDEF_64    ", 16) == 0)
+    return do_slurp_bsd_armap (abfd, 8);
   else if (memcmp (nextname, "/               ", 16) == 0)
     return do_slurp_coff_armap (abfd);
   else if (memcmp (nextname, "/SYM64/         ", 16) == 0)
@@ -1376,16 +1377,15 @@ bfd_slurp_armap (bfd *abfd)
 	  || bfd_read (extname, len, abfd) != len
 	  || bfd_seek (abfd, -(file_ptr) (sizeof (hdr) + len), SEEK_CUR) != 0)
 	return false;
-      if ((len >= 16 && memcmp (extname, "__.SYMDEF SORTED", 16) == 0
-	   && (extname[16] == 0 || extname[16] == ' '))
-	  || (memcmp (extname, "__.SYMDEF", 9) == 0
-	      && (extname[9] == 0 || extname[9] == ' ')))
-	return do_slurp_bsd_armap (abfd);
-      if (memcmp (extname, "__.SYMDEF_64", 12) == 0)
-	{
-	  bfd_set_error (bfd_error_wrong_format);
-	  return false;
-	}
+      /* Only accept complete map names, ignoring field padding.  */
+      while (len && (extname[len - 1] == 0 || extname[len - 1] == ' '))
+	len--;
+      if ((len == 9 && memcmp (extname, "__.SYMDEF", 9) == 0)
+	  || (len == 16 && memcmp (extname, "__.SYMDEF SORTED", 16) == 0))
+	return do_slurp_bsd_armap (abfd, 4);
+      if ((len == 12 && memcmp (extname, "__.SYMDEF_64", 12) == 0)
+	  || (len == 19 && memcmp (extname, "__.SYMDEF_64 SORTED", 19) == 0))
+	return do_slurp_bsd_armap (abfd, 8);
     }
 
   abfd->has_armap = false;
@@ -2614,6 +2614,11 @@ _bfd_compute_and_push_armap
 			     current);
 			}
 		      namelen = strlen (syms[src_count]->name) + 1;
+		      if (namelen > (bfd_size_type) (INT_MAX - stridx))
+			{
+			  bfd_set_error (bfd_error_file_too_big);
+			  goto error_return;
+			}
 		      map[orl_count].name = bfd_alloc (arch, namelen);
 		      if (map[orl_count].name == NULL)
 			goto error_return;
@@ -2655,6 +2660,15 @@ _bfd_compute_and_push_armap
   return false;
 }
 
+static void
+bsd_map_put (bfd *arch, bfd_byte *p, uint64_t value, unsigned int width)
+{
+  if (width == 8)
+    H_PUT_64 (arch, value, p);
+  else
+    H_PUT_32 (arch, value, p);
+}
+
 bool
 _bfd_bsd_write_armap (bfd *arch,
 		      unsigned int elength,
@@ -2665,26 +2679,19 @@ _bfd_bsd_write_armap (bfd *arch,
   bool darwin = bfd_get_flavour (arch) == bfd_target_mach_o_flavour;
   unsigned int name_size = darwin ? 12 : 0;
   unsigned int padit = darwin ? (8 - (stridx & 7)) & 7 : stridx & 1;
-  unsigned int ranlibsize = orl_count * BSD_SYMDEF_SIZE;
+  unsigned int width = 4;
   unsigned int stringsize = stridx + padit;
-  /* Include 8 bytes to store ranlibsize and stringsize in output.  */
-  unsigned int mapsize = ranlibsize + stringsize + 8;
+  uint64_t ranlibsize = (uint64_t) orl_count * 2 * width;
+  uint64_t mapsize = ranlibsize + stringsize + 2 * width;
   file_ptr firstreal, first;
   bfd *current;
   bfd *last_elt;
-  bfd_byte temp[4];
+  bfd_byte temp[8];
   unsigned int count;
   struct ar_hdr hdr;
   long uid, gid;
   unsigned int namidx = 0;
 
-  if (darwin && (stridx < 0 || orl_count > UINT_MAX / BSD_SYMDEF_SIZE
-		 || stringsize > UINT_MAX - 8 - name_size
-		 || ranlibsize > UINT_MAX - stringsize - 8 - name_size))
-    {
-      bfd_set_error (bfd_error_file_too_big);
-      return false;
-    }
   first = (file_ptr) mapsize + name_size + elength + sizeof (struct ar_hdr)
     + SARMAG;
 
@@ -2694,8 +2701,6 @@ _bfd_bsd_write_armap (bfd *arch,
   last_elt = current;	/* Last element arch seen.  */
   for (count = 0; count < orl_count; count++)
     {
-      unsigned int offset;
-
       if (map[count].abfd != last_elt)
 	{
 	  do
@@ -2710,17 +2715,14 @@ _bfd_bsd_write_armap (bfd *arch,
 	  while (current != map[count].abfd);
 	}
 
-      /* The archive file format only has 4 bytes to store the offset
-	 of the member.  Generate 64-bit archive if an archive is past
-	 its 4Gb limit.  */
-      offset = (unsigned int) firstreal;
-      if (firstreal != (file_ptr) offset)
+      /* Switch formats only if an indexed member needs a wider offset.  */
+      if (firstreal > UINT32_MAX)
 	{
 	  /* A GNU /SYM64/ index is not a Darwin __.SYMDEF_64 index.  */
 	  if (darwin)
 	    {
-	      bfd_set_error (bfd_error_file_too_big);
-	      return false;
+	      width = 8;
+	      break;
 	    }
 	  return _bfd_archive_64_bit_write_armap (arch, elength, map,
 						  orl_count, stridx);
@@ -2728,7 +2730,23 @@ _bfd_bsd_write_armap (bfd *arch,
 
       last_elt = current;
     }
+  if (width == 8)
+    {
+      /* Both counts and both fields in every entry grow.  Rebase the
+	 member offsets before writing the first ranlib_64 entry.  */
+      ranlibsize = (uint64_t) orl_count * 2 * width;
+      mapsize = ranlibsize + stringsize + 2 * width;
+      first = (file_ptr) mapsize + name_size + elength + sizeof (struct ar_hdr)
+	+ SARMAG;
+    }
 #endif
+
+  if ((width == 4 && ranlibsize > UINT32_MAX)
+      || mapsize + name_size > (bfd_size_type) -1)
+    {
+      bfd_set_error (bfd_error_file_too_big);
+      return false;
+    }
 
   /* If deterministic, we use 0 as the timestamp in the map.
      Some linkers may require that the archive filesystem modification
@@ -2773,12 +2791,14 @@ _bfd_bsd_write_armap (bfd *arch,
     return false;
   if (darwin)
     {
-      static const char mapname[12] = "__.SYMDEF";
-      if (bfd_write (mapname, sizeof (mapname), arch) != sizeof (mapname))
+      static const char narrow[12] = "__.SYMDEF";
+      static const char wide[12] = "__.SYMDEF_64";
+      const char *mapname = width == 8 ? wide : narrow;
+      if (bfd_write (mapname, name_size, arch) != name_size)
 	return false;
     }
-  H_PUT_32 (arch, ranlibsize, temp);
-  if (bfd_write (temp, sizeof (temp), arch) != sizeof (temp))
+  bsd_map_put (arch, temp, ranlibsize, width);
+  if (bfd_write (temp, width, arch) != width)
     return false;
 
   firstreal = first;
@@ -2786,8 +2806,7 @@ _bfd_bsd_write_armap (bfd *arch,
   last_elt = current;	/* Last element arch seen.  */
   for (count = 0; count < orl_count; count++)
     {
-      unsigned int offset;
-      bfd_byte buf[BSD_SYMDEF_SIZE];
+      bfd_byte buf[16];
 
       if (map[count].abfd != last_elt)
 	{
@@ -2803,29 +2822,24 @@ _bfd_bsd_write_armap (bfd *arch,
 	  while (current != map[count].abfd);
 	}
 
-      /* The archive file format only has 4 bytes to store the offset
-	 of the member.  Check to make sure that firstreal has not grown
-	 too big.  */
-      offset = (unsigned int) firstreal;
-      if (firstreal != (file_ptr) offset)
+      if (width == 4 && firstreal > UINT32_MAX)
 	{
-	  bfd_set_error (bfd_error_file_truncated);
+	  bfd_set_error (bfd_error_file_too_big);
 	  return false;
 	}
 
       last_elt = current;
-      H_PUT_32 (arch, namidx, buf);
-      H_PUT_32 (arch, firstreal, buf + BSD_SYMDEF_OFFSET_SIZE);
-      if (bfd_write (buf, BSD_SYMDEF_SIZE, arch)
-	  != BSD_SYMDEF_SIZE)
+      bsd_map_put (arch, buf, namidx, width);
+      bsd_map_put (arch, buf + width, firstreal, width);
+      if (bfd_write (buf, 2 * width, arch) != 2 * width)
 	return false;
 
       namidx += strlen (map[count].name) + 1;
     }
 
   /* Now write the strings themselves.  */
-  H_PUT_32 (arch, stringsize, temp);
-  if (bfd_write (temp, sizeof (temp), arch) != sizeof (temp))
+  bsd_map_put (arch, temp, stringsize, width);
+  if (bfd_write (temp, width, arch) != width)
     return false;
   for (count = 0; count < orl_count; count++)
     {

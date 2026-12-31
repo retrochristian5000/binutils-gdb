@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify GNU ar writes Darwin-compatible maps and exact, aligned objects."""
+"""Verify Darwin archives. Pass --large after AR RANLIB for a 4 GiB write."""
 import os
 import pathlib
 import runpy
@@ -70,8 +70,99 @@ def verify(path, objects):
     assert offset == len(data)
 
 
+def check_wide_maps(ar, ranlib, archive, objects):
+    """Replace the 32-bit map with an independent Darwin ranlib_64 fixture."""
+    original = archive.read_bytes()
+    entries = struct.unpack_from('<I', original, 80)[0]
+    strsize = struct.unpack_from('<I', original, 84 + entries)[0]
+    strings = original[88 + entries:88 + entries + strsize]
+    members_start = 68 + int(original[56:66])
+    for name, length in ((b'__.SYMDEF_64', 0), (b'__.SYMDEF_64', 12),
+                         (b'__.SYMDEF_64', 20),
+                         (b'__.SYMDEF_64 SORTED', 20)):
+        header = bytearray(original[:68])
+        field = f'#1/{length}'.encode() if length else name
+        header[8:24] = field.ljust(16)
+        header[24:36] = b'123'.ljust(12)
+        size = length + 16 + 2 * entries + strsize
+        header[56:66] = str(size).encode().ljust(10)
+        wide = header + (name.ljust(length, b'\0') if length else b'')
+        wide += struct.pack('<Q', 2 * entries)
+        for pos in range(84, 84 + entries, 8):
+            index, offset = struct.unpack_from('<II', original, pos)
+            wide += struct.pack('<QQ', index, offset + 68 + size - members_start)
+        wide += struct.pack('<Q', strsize) + strings + original[members_start:]
+        archive.write_bytes(wide)
+        listing = subprocess.check_output([ar, 't', str(archive)], text=True)
+        assert listing.splitlines() == list(objects)
+        subprocess.run([ranlib, '-D', '-t', str(archive)], check=True)
+        wide[24:36] = original[24:36]
+        assert archive.read_bytes() == wide
+        subprocess.run([ranlib, '-D', str(archive)], check=True)
+        assert archive.read_bytes() == original
+
+    # A high word must never be silently dropped from a size or offset.
+    for pos in (0, 8, 16, 8 + 2 * entries):
+        corrupt = bytearray(wide)
+        corrupt[68 + length + pos + 4] = 1
+        archive.write_bytes(corrupt)
+        result = subprocess.run([ranlib, '-U', '-t', str(archive)], capture_output=True)
+        assert result.returncode > 0 and archive.read_bytes() == corrupt
+    archive.write_bytes(original)
+
+
+def check_map_names(ar, ranlib, root, archive, objects):
+    # Older sorted maps occupy all 16 bytes of the inline name field.
+    original = archive.read_bytes()
+    header = bytearray(original[:68])
+    header[8:24] = b'__.SYMDEF SORTED'
+    header[56:66] = str(int(header[56:66]) - 12).encode().ljust(10)
+    inline = header + original[80:]
+    count = struct.unpack_from('<I', inline, 68)[0]
+    for pos in range(76, 76 + count, 8):
+        offset = struct.unpack_from('<I', inline, pos)[0]
+        struct.pack_into('<I', inline, pos, offset - 12)
+    archive.write_bytes(inline)
+    subprocess.run([ranlib, '-D', '-t', archive], check=True)
+    subprocess.run([ranlib, '-D', archive], check=True)
+    assert archive.read_bytes() == original
+
+    # Ordinary members can share a prefix with the reserved map names.
+    for name in ('__.SYMDEF sub.o', '__.SYMDEF_64x.o'):
+        member = root / name
+        member.write_bytes(objects['a.o'][0])
+        test = root / (name + '.a')
+        subprocess.run([ar, 'rcSD', test, member], check=True)
+        subprocess.run([ranlib, '-D', test], check=True)
+        assert subprocess.check_output([ar, 'p', test, name]) == member.read_bytes()
+
+
+def check_large_archive(ar, ranlib, root, objects):
+    # Only the input is sparse.  GNU ar writes the entire output archive.
+    first, last = root / 'a.o', root / 'third.o'
+    archive = root / 'large.a'
+    with first.open('r+b') as stream:
+        stream.truncate(1 << 32)
+    subprocess.run([ar, 'rcsD', archive, first, last], check=True)
+    subprocess.run([ranlib, '-D', '-t', archive], check=True)
+    with archive.open('rb') as stream:
+        header = stream.read(80)
+        assert header[68:] == b'__.SYMDEF_64'
+        count, i, a, j, b, size = struct.unpack('<6Q', stream.read(48))
+        assert count == 32 and a == 68 + int(header[56:66]) and b > 0xffffffff
+        strings = stream.read(size)
+        for path, index, offset in ((first, i, a), (last, j, b)):
+            data, symbol = objects[path.name]
+            assert strings[index:].split(b'\0', 1)[0] == symbol.encode()
+            stream.seek(offset)
+            length = int(stream.read(60)[3:16])
+            assert stream.read(length).rstrip(b'\0') == path.name.encode()
+            assert stream.read(len(data)) == data
+
+
 def main():
-    ar, ranlib = sys.argv[1:]
+    ar, ranlib = sys.argv[1:3]
+    assert sys.argv[3:] in ([], ['--large'])
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         objects = members(root)
@@ -79,6 +170,8 @@ def main():
         subprocess.run([ar, 'rcsD', str(archive), *map(str, (root / name for name in objects))], check=True)
         verify(archive, objects)
         original = archive.read_bytes()
+        check_wide_maps(ar, ranlib, archive, objects)
+        check_map_names(ar, ranlib, root, archive, objects)
         subprocess.run([ranlib, '-D', str(archive)], check=True)
         verify(archive, objects)
         assert archive.read_bytes() == original
@@ -129,7 +222,9 @@ def main():
         objects[longname] = (replacement.read_bytes(), objects[longname][1])
         subprocess.run([ar, 'rD', str(archive), str(replacement)], check=True)
         verify(archive, objects)
-    print('Darwin alignment, index, exact members, deterministic reindex and timestamp checks passed')
+        if sys.argv[3:]:
+            check_large_archive(ar, ranlib, root, objects)
+    print('Darwin alignment, 32/64-bit indexes, exact members, reindex and timestamp checks passed')
 
 
 if __name__ == '__main__':
