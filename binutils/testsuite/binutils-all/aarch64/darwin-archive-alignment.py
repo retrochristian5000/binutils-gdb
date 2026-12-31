@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Verify Darwin archives. Pass --large after AR RANLIB for a 4 GiB write."""
+import argparse
 import os
 import pathlib
 import runpy
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -35,7 +35,7 @@ def verify(path, objects):
     data = path.read_bytes()
     assert data.startswith(b'!<arch>\n')
     offset = 8
-    index = {}
+    index = None
     found = {}
     while offset < len(data):
         start = offset
@@ -53,6 +53,8 @@ def verify(path, objects):
         end = offset + size
         assert end <= len(data)
         if name == b'__.SYMDEF':
+            assert index is None
+            index = {}
             count = struct.unpack_from('<I', data, payload)[0]
             strings = payload + 4 + count + 4
             assert count % 8 == 0
@@ -62,12 +64,30 @@ def verify(path, objects):
                 index[symbol] = member_offset
         else:
             decoded = name.decode()
-            expected, symbol = objects[decoded]
-            assert data[payload:end] == expected, decoded
-            found[symbol] = start
+            assert decoded not in found
+            assert data[payload:end] == objects[decoded][0], decoded
+            found[decoded] = start
         offset = end + (size & 1)
-    assert index == found == {symbol: found[symbol] for _, symbol in objects.values()}
+    assert list(found) == list(objects)
+    assert index == {symbol: found[name] for name, (_, symbol) in objects.items()
+                     if symbol is not None}
     assert offset == len(data)
+
+
+def check_unindexed_members(ar, ranlib, root, objects):
+    # The original fixture only references an undefined symbol.  Its odd
+    # length contributes padding even though it contributes no map entry.
+    path = root / 'reference.o'
+    fixture(path)
+    reference = {path.name: (path.read_bytes(), None)}
+    mixed = {'a.o': objects['a.o'], **reference, 'third.o': objects['third.o']}
+    for name, group in (('empty-index.a', reference), ('mixed.a', mixed)):
+        archive = root / name
+        subprocess.run([ar, 'rcsD', archive, *(root / key for key in group)], check=True)
+        verify(archive, group)
+        original = archive.read_bytes()
+        subprocess.run([ranlib, '-D', archive], check=True)
+        assert archive.read_bytes() == original
 
 
 def check_wide_maps(ar, ranlib, archive, objects):
@@ -161,15 +181,20 @@ def check_large_archive(ar, ranlib, root, objects):
 
 
 def main():
-    ar, ranlib = sys.argv[1:3]
-    assert sys.argv[3:] in ([], ['--large'])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ar')
+    parser.add_argument('ranlib')
+    parser.add_argument('--large', action='store_true', help='write a 4 GiB archive')
+    options = parser.parse_args()
+    ar, ranlib = options.ar, options.ranlib
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         objects = members(root)
         archive = root / 'arm64e.a'
-        subprocess.run([ar, 'rcsD', str(archive), *map(str, (root / name for name in objects))], check=True)
+        subprocess.run([ar, 'rcsD', archive, *(root / name for name in objects)], check=True)
         verify(archive, objects)
         original = archive.read_bytes()
+        check_unindexed_members(ar, ranlib, root, objects)
         check_wide_maps(ar, ranlib, archive, objects)
         check_map_names(ar, ranlib, root, archive, objects)
         subprocess.run([ranlib, '-D', str(archive)], check=True)
@@ -222,7 +247,7 @@ def main():
         objects[longname] = (replacement.read_bytes(), objects[longname][1])
         subprocess.run([ar, 'rD', str(archive), str(replacement)], check=True)
         verify(archive, objects)
-        if sys.argv[3:]:
+        if options.large:
             check_large_archive(ar, ranlib, root, objects)
     print('Darwin alignment, 32/64-bit indexes, exact members, reindex and timestamp checks passed')
 

@@ -2669,6 +2669,22 @@ bsd_map_put (bfd *arch, bfd_byte *p, uint64_t value, unsigned int width)
     H_PUT_32 (arch, value, p);
 }
 
+/* Advance the BSD archive cursor to TARGET.  Members without indexed
+   symbols still contribute their header, extended name and padded data.  */
+static file_ptr
+bsd_member_offset (bfd **current, const bfd *target, file_ptr offset)
+{
+  while (*current != target)
+    {
+      const struct areltdata *ared = arch_eltdata (*current);
+
+      offset += sizeof (struct ar_hdr) + ared->extra_size + ared->parsed_size;
+      offset += offset % 2;
+      *current = (*current)->archive_next;
+    }
+  return offset;
+}
+
 bool
 _bfd_bsd_write_armap (bfd *arch,
 		      unsigned int elength,
@@ -2683,61 +2699,32 @@ _bfd_bsd_write_armap (bfd *arch,
   unsigned int stringsize = stridx + padit;
   uint64_t ranlibsize = (uint64_t) orl_count * 2 * width;
   uint64_t mapsize = ranlibsize + stringsize + 2 * width;
-  file_ptr firstreal, first;
+  file_ptr headers = (file_ptr) SARMAG + sizeof (struct ar_hdr) + name_size
+    + elength;
+  file_ptr offset;
   bfd *current;
-  bfd *last_elt;
   bfd_byte temp[8];
   unsigned int count;
   struct ar_hdr hdr;
   long uid, gid;
   unsigned int namidx = 0;
 
-  first = (file_ptr) mapsize + name_size + elength + sizeof (struct ar_hdr)
-    + SARMAG;
-
 #ifdef BFD64
-  firstreal = first;
+  /* _bfd_compute_and_push_armap collects symbols in member order.  Only
+     the last indexed member needs to be checked against the narrow map.  */
   current = arch->archive_head;
-  last_elt = current;	/* Last element arch seen.  */
-  for (count = 0; count < orl_count; count++)
+  if (orl_count != 0
+      && bsd_member_offset (&current, map[orl_count - 1].abfd,
+			    headers + mapsize) > UINT32_MAX)
     {
-      if (map[count].abfd != last_elt)
-	{
-	  do
-	    {
-	      struct areltdata *ared = arch_eltdata (current);
+      if (!darwin)
+	return _bfd_archive_64_bit_write_armap (arch, elength, map,
+					       orl_count, stridx);
 
-	      firstreal += (ared->parsed_size + ared->extra_size
-			    + sizeof (struct ar_hdr));
-	      firstreal += firstreal % 2;
-	      current = current->archive_next;
-	    }
-	  while (current != map[count].abfd);
-	}
-
-      /* Switch formats only if an indexed member needs a wider offset.  */
-      if (firstreal > UINT32_MAX)
-	{
-	  /* A GNU /SYM64/ index is not a Darwin __.SYMDEF_64 index.  */
-	  if (darwin)
-	    {
-	      width = 8;
-	      break;
-	    }
-	  return _bfd_archive_64_bit_write_armap (arch, elength, map,
-						  orl_count, stridx);
-	}
-
-      last_elt = current;
-    }
-  if (width == 8)
-    {
-      /* Both counts and both fields in every entry grow.  Rebase the
-	 member offsets before writing the first ranlib_64 entry.  */
+      /* Darwin widens both counts and both fields of each entry.  */
+      width = 8;
       ranlibsize = (uint64_t) orl_count * 2 * width;
       mapsize = ranlibsize + stringsize + 2 * width;
-      first = (file_ptr) mapsize + name_size + elength + sizeof (struct ar_hdr)
-	+ SARMAG;
     }
 #endif
 
@@ -2801,36 +2788,21 @@ _bfd_bsd_write_armap (bfd *arch,
   if (bfd_write (temp, width, arch) != width)
     return false;
 
-  firstreal = first;
+  offset = headers + mapsize;
   current = arch->archive_head;
-  last_elt = current;	/* Last element arch seen.  */
   for (count = 0; count < orl_count; count++)
     {
       bfd_byte buf[16];
 
-      if (map[count].abfd != last_elt)
-	{
-	  do
-	    {
-	      struct areltdata *ared = arch_eltdata (current);
-
-	      firstreal += (ared->parsed_size + ared->extra_size
-			    + sizeof (struct ar_hdr));
-	      firstreal += firstreal % 2;
-	      current = current->archive_next;
-	    }
-	  while (current != map[count].abfd);
-	}
-
-      if (width == 4 && firstreal > UINT32_MAX)
+      offset = bsd_member_offset (&current, map[count].abfd, offset);
+      if (width == 4 && offset > UINT32_MAX)
 	{
 	  bfd_set_error (bfd_error_file_too_big);
 	  return false;
 	}
 
-      last_elt = current;
       bsd_map_put (arch, buf, namidx, width);
-      bsd_map_put (arch, buf + width, firstreal, width);
+      bsd_map_put (arch, buf + width, offset, width);
       if (bfd_write (buf, 2 * width, arch) != 2 * width)
 	return false;
 
