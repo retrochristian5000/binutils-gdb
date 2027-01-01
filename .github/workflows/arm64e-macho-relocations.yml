@@ -76,3 +76,8 @@ jobs:
           python3 gas/testsuite/gas/elf/whp-llvm-assembly.py \
             "$PWD/build-elf/gas/as-new" "$PWD/build-elf/binutils/readelf" \
             "$PWD/build-elf/binutils/objcopy"
+      - name: Verify ranlib flag-only long options and archive indexing
+        run: |
+          python3 binutils/testsuite/binutils-all/whp-ranlib-options.py \
+            "$PWD/build-elf/binutils/ar" "$PWD/build-elf/binutils/ranlib" \
+            "$PWD/build-elf/gas/as-new" "$PWD/build-elf/binutils/nm-new"

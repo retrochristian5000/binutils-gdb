@@ -664,6 +664,8 @@ ranlib_main (int argc, char **argv)
 	    fatal (_("sorry - this program has been built without plugin support\n"));
 	  bfd_plugin_set_plugin (optarg);
 	  break;
+	case 0:		/* A long option that just sets a flag.  */
+	  break;
 	default:
 	  ranlib_usage (0);
 	}
